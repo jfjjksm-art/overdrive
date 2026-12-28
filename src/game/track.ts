@@ -355,12 +355,12 @@ export function generateTrack(
     });
   }
 
-  // Laser Gates
+  // Low Laser Tripwire Gates (jumpable with Space!)
   const hasLasers = mutators.includes('laser_gates');
   const laserGates: LaserGate[] = [];
-  const gateCount = hasLasers ? 7 : isBoss ? 3 : 0;
+  const gateCount = hasLasers ? 5 : isBoss ? 3 : 0;
   for (let i = 0; i < gateCount; i++) {
-    const idx = Math.floor(((i + 0.65) / Math.max(1, gateCount)) * (N - 30) + 18) % N;
+    const idx = Math.floor(((i + 0.6) / Math.max(1, gateCount)) * (N - 34) + 20) % N;
     const pt = points[idx];
     const halfSpan = pt.width * 0.98;
     laserGates.push({
@@ -372,8 +372,8 @@ export function generateTrack(
       y2: pt.y + pt.ny * halfSpan,
       z2: getBankedHeight(pt, halfSpan),
       phase: rng() * 4.5,
-      period: 3.6 + rng() * 1.2,
-      activeRatio: 0.42,
+      period: 4.0 + rng() * 1.2,
+      activeRatio: 0.46,
     });
   }
 

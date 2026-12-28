@@ -64,7 +64,7 @@ const DAMAGE_SOURCE_META: Record<DamageSourceKind, { label: string; icon: string
   ram: { label: '车体互撞', icon: '💢', color: '#ff7a00' },
   wall: { label: '护栏刮擦', icon: '🧱', color: '#f59e0b' },
   mine: { label: '赛道地雷', icon: '💣', color: '#ff9500' },
-  laser: { label: '激光闸门', icon: '⚡', color: '#ff2a5f' },
+  laser: { label: '激光绊线', icon: '⚡', color: '#ff2a5f' },
   fire: { label: '火焰灼烧', icon: '🔥', color: '#ff5232' },
   lightning: { label: '电磁雷击', icon: '🌩️', color: '#38bdf8' },
   unknown: { label: '车体受损', icon: '⚠️', color: '#94a3b8' },
@@ -201,6 +201,7 @@ export class RaceEngine {
   private resetWasPressed = false;
   private wallHitCooldown = new Map<string, number>();
   private laserHitCooldown = new Map<string, number>();
+  private laserJumpCooldown = new Map<string, number>();
 
   constructor(run: RunState, node: TourNode) {
     this.run = run;
@@ -873,16 +874,16 @@ export class RaceEngine {
     this.driftWasPressed = input.drift;
 
     if (driftJustPressed) {
-      if (car.airborne && car.z - car.groundZ > 16 && !car.trickDone) {
-        // Mid-air Jump Trick!
+      if (car.airborne && car.z - car.groundZ > 26 && !car.trickDone) {
+        // Mid-air Jump Trick (off 3D jump ramps)!
         car.trickDone = true;
         car.trickSpin = Math.PI * 2;
         sound.playTrick();
         this.spawnParticles(car.x, car.y, car.z, 18, '#ffe64d', 80, 260, 4.5, 0.45);
         this.addFloatingText(car.x, car.y, car.z, 'AIR TRICK!', '#ffe64d', 1.25);
       } else if (!car.airborne) {
-        // Mario Kart Hop!
-        car.vz = 155;
+        // Mario Kart Hop (clears low laser tripwires & ground mines!)
+        car.vz = 195;
         car.airborne = true;
         car.hopWindow = 0.24;
         sound.playHop();
@@ -2641,7 +2642,7 @@ export class RaceEngine {
       }
       for (const car of this.cars) {
         if (!car.alive || car.phaseTimer > 0 || car.id === m.ownerId) continue;
-        if (car.z - m.z > 22) continue; // Hopped / jumped clean over mine!
+        if (car.z - m.z > 12) continue; // Hopped / jumped clean over mine!
         if (Math.hypot(car.x - m.x, car.y - m.y) < m.radius + 17) {
           m.alive = false;
           m.respawnTimer = 14;
@@ -2675,26 +2676,49 @@ export class RaceEngine {
       }
     }
 
-    // Laser Gates
+    // Low Laser Tripwire Gates (press Space to hop cleanly over active beams for +12 N2O!)
     for (const [k, v] of this.laserHitCooldown) {
       if (v - dt <= 0) this.laserHitCooldown.delete(k);
       else this.laserHitCooldown.set(k, v - dt);
     }
-    for (const gate of this.track.laserGates) {
+    for (const [k, v] of this.laserJumpCooldown) {
+      if (v - dt <= 0) this.laserJumpCooldown.delete(k);
+      else this.laserJumpCooldown.set(k, v - dt);
+    }
+    for (let gateIdx = 0; gateIdx < this.track.laserGates.length; gateIdx++) {
+      const gate = this.track.laserGates[gateIdx];
       const cycle = ((this.raceTime + gate.phase) % gate.period) / gate.period;
       const active = cycle < gate.activeRatio;
       if (!active) continue;
       for (const car of this.cars) {
-        if (!car.alive || car.phaseTimer > 0 || this.laserHitCooldown.has(car.id)) continue;
+        if (!car.alive || car.phaseTimer > 0) continue;
         const d = pointToSegmentDist(car.x, car.y, gate.x1, gate.y1, gate.x2, gate.y2);
-        if (d < 18) {
-          this.laserHitCooldown.set(car.id, 0.75);
-          this.dealDamage(null, car, 18, '#ff2a5f', {
+        if (d >= 20) continue;
+
+        const jumpedOver = car.airborne && (car.z - car.groundZ > 3.5 || car.vz > 40);
+        if (jumpedOver) {
+          if (car.isPlayer) {
+            const jumpKey = `${car.id}:${gateIdx}`;
+            if (!this.laserJumpCooldown.has(jumpKey)) {
+              this.laserJumpCooldown.set(jumpKey, 1.4);
+              this.laserHitCooldown.set(car.id, 0.35);
+              car.nitro = Math.min(car.nitroCap, car.nitro + 12);
+              this.spawnParticles(car.x, car.y, car.z + 4, 14, '#00f5ff', 50, 190, 3.6, 0.35);
+              this.addFloatingText(car.x, car.y, car.z + 18, '⚡ 跃过激光! +12 N2O', '#00f5ff', 1.15);
+              sound.playBoost(1.25);
+            }
+          }
+          continue;
+        }
+
+        if (d < 16 && !this.laserHitCooldown.has(car.id)) {
+          this.laserHitCooldown.set(car.id, 0.9);
+          this.dealDamage(null, car, 12, '#ff2a5f', {
             source: 'laser',
             originX: (gate.x1 + gate.x2) * 0.5,
             originY: (gate.y1 + gate.y2) * 0.5,
           });
-          car.shockedTimer = Math.max(car.shockedTimer, 1.1);
+          car.shockedTimer = Math.max(car.shockedTimer, 0.65);
           this.spawnParticles(car.x, car.y, car.z + 10, 14, '#ff2a5f', 60, 220, 3.5, 0.35);
           if (car.isPlayer) {
             sound.playImpact(true);

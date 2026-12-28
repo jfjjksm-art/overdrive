@@ -54,8 +54,10 @@ interface CarRig {
 }
 
 interface LaserVisual {
-  wall: THREE.Mesh;
-  mat: THREE.MeshBasicMaterial;
+  beamGroup: THREE.Group;
+  coreMat: THREE.MeshBasicMaterial;
+  glowMat: THREE.MeshBasicMaterial;
+  emitterMat: THREE.MeshStandardMaterial;
 }
 
 export class RaceRenderer {
@@ -1075,40 +1077,78 @@ export class RaceRenderer {
       this.repairPodMeshes.set(rp.id, rg);
     }
 
-    // 10. 3D Laser Gates
+    // 10. 3D Low Jumpable Laser Tripwire Gates (aligned precisely to banked road!)
+    const bollardBaseGeo = new THREE.CylinderGeometry(4.2, 5.4, 13, 8);
+    const bollardCapGeo = new THREE.CylinderGeometry(3.2, 4.0, 3.2, 8);
+    const bollardBaseMat = new THREE.MeshStandardMaterial({
+      color: 0x161c2c,
+      metalness: 0.72,
+      roughness: 0.3,
+    });
+    const upVec = new THREE.Vector3(0, 1, 0);
     for (const gate of track.laserGates) {
-      const dx = gate.x2 - gate.x1;
-      const dy = gate.y2 - gate.y1;
-      const span = Math.hypot(dx, dy);
-      const mx = (gate.x1 + gate.x2) * 0.5;
-      const my = (gate.y1 + gate.y2) * 0.5;
-      const mz = (gate.z1 + gate.z2) * 0.5;
-      const ang = Math.atan2(dy, dx);
+      const v1 = new THREE.Vector3(gate.x1, gate.z1, gate.y1);
+      const v2 = new THREE.Vector3(gate.x2, gate.z2, gate.y2);
+      const mid = v1.clone().add(v2).multiplyScalar(0.5);
+      const dir = v2.clone().sub(v1);
+      const span3D = Math.max(1, dir.length());
+      const qBeam = new THREE.Quaternion().setFromUnitVectors(upVec, dir.clone().normalize());
 
-      const pGeo = new THREE.CylinderGeometry(5, 6, 48, 8);
-      const pMat = new THREE.MeshStandardMaterial({
+      const emitterMat = new THREE.MeshStandardMaterial({
         color: 0x2a1020,
         emissive: 0xff2a5f,
-        emissiveIntensity: 1.1,
+        emissiveIntensity: 1.5,
+        roughness: 0.25,
       });
-      const p1 = new THREE.Mesh(pGeo, pMat);
-      p1.position.set(gate.x1, gate.z1 + 22, gate.y1);
-      const p2 = new THREE.Mesh(pGeo, pMat);
-      p2.position.set(gate.x2, gate.z2 + 22, gate.y2);
+
+      const p1 = new THREE.Group();
+      p1.position.set(gate.x1, gate.z1, gate.y1);
+      const b1 = new THREE.Mesh(bollardBaseGeo, bollardBaseMat);
+      b1.position.y = 6.5;
+      const c1 = new THREE.Mesh(bollardCapGeo, emitterMat);
+      c1.position.y = 14.2;
+      p1.add(b1, c1);
+
+      const p2 = new THREE.Group();
+      p2.position.set(gate.x2, gate.z2, gate.y2);
+      const b2 = new THREE.Mesh(bollardBaseGeo, bollardBaseMat);
+      b2.position.y = 6.5;
+      const c2 = new THREE.Mesh(bollardCapGeo, emitterMat);
+      c2.position.y = 14.2;
+      p2.add(b2, c2);
       group.add(p1, p2);
 
-      const wallMat = new THREE.MeshBasicMaterial({
-        color: new THREE.Color(0xff2a5f).multiplyScalar(1.6),
+      const coreMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0xfff0f5).multiplyScalar(1.55),
         transparent: true,
-        opacity: 0.55,
-        side: THREE.DoubleSide,
+        opacity: 0.95,
+      });
+      const glowMat = new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0xff174f).multiplyScalar(1.75),
+        transparent: true,
+        opacity: 0.45,
         depthWrite: false,
       });
-      const wall = new THREE.Mesh(new THREE.PlaneGeometry(span, 34), wallMat);
-      wall.position.set(mx, mz + 18, my);
-      wall.rotation.y = -ang;
-      group.add(wall);
-      this.laserVisuals.push({ wall, mat: wallMat });
+
+      const beamGroup = new THREE.Group();
+      const coreGeo = new THREE.CylinderGeometry(0.85, 0.85, span3D, 8);
+      const haloGeo = new THREE.CylinderGeometry(2.5, 2.5, span3D, 8);
+
+      const beamLow = new THREE.Mesh(coreGeo, coreMat);
+      beamLow.position.set(mid.x, mid.y + 4.0, mid.z);
+      beamLow.quaternion.copy(qBeam);
+
+      const beamHigh = new THREE.Mesh(coreGeo, coreMat);
+      beamHigh.position.set(mid.x, mid.y + 8.2, mid.z);
+      beamHigh.quaternion.copy(qBeam);
+
+      const beamHalo = new THREE.Mesh(haloGeo, glowMat);
+      beamHalo.position.set(mid.x, mid.y + 6.1, mid.z);
+      beamHalo.quaternion.copy(qBeam);
+
+      beamGroup.add(beamLow, beamHigh, beamHalo);
+      group.add(beamGroup);
+      this.laserVisuals.push({ beamGroup, coreMat, glowMat, emitterMat });
     }
 
     // 11. RICH LAYERED BIOME LANDSCAPE DRESSING!
@@ -2070,15 +2110,32 @@ export class RaceRenderer {
     );
     this.sunLight.target.position.set(engine.player.x, engine.player.z, engine.player.y);
 
-    // Update Laser Gates & Mines
+    // Update Low Laser Tripwires & Mines
     engine.track.laserGates.forEach((gate, idx) => {
       const vis = this.laserVisuals[idx];
       if (!vis) return;
       const cycle = ((engine.raceTime + gate.phase) % gate.period) / gate.period;
       const active = cycle < gate.activeRatio;
-      const warning = !active && cycle > 0.84;
-      vis.wall.visible = active || warning;
-      vis.mat.opacity = active ? 0.58 : 0.2 + Math.sin(engine.raceTime * 30) * 0.1;
+      const warning = !active && cycle > 0.78;
+      vis.beamGroup.visible = active || warning;
+      if (active) {
+        vis.coreMat.color.setHex(0xfff0f5).multiplyScalar(1.6);
+        vis.coreMat.opacity = 0.96;
+        vis.glowMat.color.setHex(0xff174f).multiplyScalar(1.8);
+        vis.glowMat.opacity = 0.46 + Math.sin(engine.raceTime * 28) * 0.08;
+        vis.emitterMat.emissive.setHex(0xff174f);
+        vis.emitterMat.emissiveIntensity = 1.8;
+      } else if (warning) {
+        vis.coreMat.color.setHex(0xffb800).multiplyScalar(1.3);
+        vis.coreMat.opacity = 0.3 + 0.22 * Math.sin(engine.raceTime * 34);
+        vis.glowMat.color.setHex(0xff7b00).multiplyScalar(1.1);
+        vis.glowMat.opacity = 0.14;
+        vis.emitterMat.emissive.setHex(0xffaa00);
+        vis.emitterMat.emissiveIntensity = 1.4;
+      } else {
+        vis.emitterMat.emissive.setHex(0x1e293b);
+        vis.emitterMat.emissiveIntensity = 0.35;
+      }
     });
     this.ensureMineMeshes(engine);
 
@@ -2518,6 +2575,48 @@ export class RaceRenderer {
         ctx.fillText('地雷', 0, 15);
         ctx.restore();
       }
+
+      // Upcoming low laser tripwire jump prompt ("⬆️ [Space] 跳过激光")
+      for (const gate of engine.track.laserGates) {
+        const cycle = ((engine.raceTime + gate.phase) % gate.period) / gate.period;
+        const active = cycle < gate.activeRatio;
+        const warning = !active && cycle > 0.78;
+        if (!active && !warning) continue;
+        const mx = (gate.x1 + gate.x2) * 0.5;
+        const my = (gate.y1 + gate.y2) * 0.5;
+        const mz = (gate.z1 + gate.z2) * 0.5;
+        const dx = mx - p.x;
+        const dy = my - p.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 440 || dist < 14) continue;
+        const fwd = dx * fx + dy * fy;
+        if (fwd < 18) continue;
+        const scr = this.projectWorld(mx, my, mz + 22, w, h);
+        if (!scr.visible || scr.x < 40 || scr.x > w - 40 || scr.y < 20 || scr.y > h - 20) continue;
+
+        const alpha = Math.min(1, (440 - dist) / 140);
+        const bob = Math.sin(engine.raceTime * 12) * 3.5;
+        const label = active ? '⬆️ [Space] 跳过激光' : '⚡ 激光即将激活 · [Space] 跳';
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.translate(scr.x, scr.y + bob);
+        ctx.font = '800 12px "Segoe UI", system-ui, sans-serif';
+        const tw = ctx.measureText(label).width;
+        const pw = tw + 18;
+        const ph = 24;
+        ctx.fillStyle = active ? 'rgba(34, 6, 18, 0.88)' : 'rgba(36, 22, 4, 0.86)';
+        ctx.strokeStyle = active ? '#ff2a5f' : '#ffaa00';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.roundRect(-pw * 0.5, -ph * 0.5, pw, ph, 12);
+        ctx.fill();
+        ctx.stroke();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = active ? '#fff0f5' : '#fde68a';
+        ctx.fillText(label, 0, 0.5);
+        ctx.restore();
+      }
     }
 
     // 3D-Projected Enemy HP Bars & Target Lock-On Reticle
@@ -2930,6 +3029,21 @@ export class RaceRenderer {
       ctx.beginPath();
       ctx.moveTo(a.x, a.y);
       ctx.lineTo(e.x, e.y);
+      ctx.stroke();
+    }
+
+    // Laser tripwire crossbars on minimap
+    ctx.lineWidth = 2.4;
+    for (const gate of engine.track.laserGates) {
+      const cycle = ((engine.raceTime + gate.phase) % gate.period) / gate.period;
+      const active = cycle < gate.activeRatio;
+      const warning = !active && cycle > 0.78;
+      ctx.strokeStyle = active ? '#ff2a5f' : warning ? '#ffaa00' : 'rgba(255, 42, 95, 0.3)';
+      const a = toMini(gate.x1, gate.y1);
+      const bPt = toMini(gate.x2, gate.y2);
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(bPt.x, bPt.y);
       ctx.stroke();
     }
 

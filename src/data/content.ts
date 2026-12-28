@@ -708,9 +708,9 @@ export const MUTATORS: Record<MutatorId, MutatorDef> = {
   },
   laser_gates: {
     id: 'laser_gates',
-    name: '扫描激光门',
-    code: 'LASER GATES',
-    desc: '周期性横贯赛道的红色激光屏障，看准时机或用相位冲过。',
+    name: '扫描激光绊线',
+    code: 'LASER TRIPWIRES',
+    desc: '周期性激活的低矮红色激光绊线，按 [Space] 腾空跃过可躲避并获氮气奖励！',
     color: '#ff2a5f',
   },
   minefield: {
