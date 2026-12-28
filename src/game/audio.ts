@@ -459,6 +459,69 @@ export class SoundEngine {
     o.stop(now + 0.08);
   }
 
+  playPlayerHit(severity = 0.5) {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const clamped = Math.max(0.15, Math.min(1, severity));
+
+    // Punchy metallic hull thump + crisp warning drop
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(240 + clamped * 110, now);
+    osc.frequency.exponentialRampToValueAtTime(52, now + 0.14 + clamped * 0.08);
+    g.gain.setValueAtTime(0.15 + clamped * 0.14, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.16 + clamped * 0.09);
+
+    const filt = this.ctx.createBiquadFilter();
+    filt.type = 'lowpass';
+    filt.frequency.setValueAtTime(1400, now);
+    filt.frequency.exponentialRampToValueAtTime(260, now + 0.16);
+
+    osc.connect(filt);
+    filt.connect(g);
+    g.connect(this.masterGain);
+    osc.start(now);
+    osc.stop(now + 0.26);
+
+    this.playNoiseBurst(0.08 + clamped * 0.06, 950, 0.08 + clamped * 0.09);
+  }
+
+  playShieldHit() {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    o.type = 'triangle';
+    o.frequency.setValueAtTime(980, now);
+    o.frequency.exponentialRampToValueAtTime(520, now + 0.11);
+    g.gain.setValueAtTime(0.12, now);
+    g.gain.exponentialRampToValueAtTime(0.001, now + 0.13);
+    o.connect(g);
+    g.connect(this.masterGain);
+    o.start(now);
+    o.stop(now + 0.14);
+  }
+
+  playLowHpBeep() {
+    if (!this.ctx || !this.masterGain || this.muted) return;
+    const now = this.ctx.currentTime;
+    [0, 0.14].forEach((offset) => {
+      if (!this.ctx || !this.masterGain) return;
+      const o = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(880, now + offset);
+      o.frequency.setValueAtTime(660, now + offset + 0.045);
+      g.gain.setValueAtTime(0.055, now + offset);
+      g.gain.exponentialRampToValueAtTime(0.001, now + offset + 0.095);
+      o.connect(g);
+      g.connect(this.masterGain);
+      o.start(now + offset);
+      o.stop(now + offset + 0.11);
+    });
+  }
+
   playCountdown(go = false) {
     if (!this.ctx || !this.masterGain || this.muted) return;
     const now = this.ctx.currentTime;

@@ -52,7 +52,15 @@ export function formatTime(sec: number): string {
 export function renderTopBarHtml(run: RunState, muted: boolean, showBuildBtn = true): string {
   const chassis = getChassisDef(run.chassisId);
   const hpPct = Math.max(0, Math.min(100, (run.hp / Math.max(1, run.maxHp)) * 100));
-  const hpClass = hpPct < 30 ? 'low' : hpPct < 60 ? 'mid' : '';
+  const hpClass = hpPct < 35 ? 'low' : hpPct < 60 ? 'mid' : '';
+  const segPct = Math.max(4, (25 / Math.max(25, run.maxHp)) * 100);
+  const hpColor = hpPct < 35 ? '#ff3b5c' : hpPct < 60 ? '#ffaa00' : '#39ff9e';
+  const hpWarnTag =
+    hpPct < 35
+      ? `<span class="hp-status-pill critical">🚨 耐久危急</span>`
+      : hpPct < 60
+        ? `<span class="hp-status-pill warn">⚠️ 残血继承</span>`
+        : '';
   return `
     <div class="run-topbar">
       <div class="run-metrics">
@@ -60,10 +68,14 @@ export function renderTopBarHtml(run: RunState, muted: boolean, showBuildBtn = t
           <span class="role-tag" style="color:${chassis.color};border:1px solid ${chassis.color}44;">${chassis.name}</span>
           <span class="tag-badge mono" style="background:rgba(255,170,0,0.14);color:#ffaa00;">HEAT ${run.heat}</span>
         </div>
-        <div class="metric-item">
+        <div class="metric-item metric-hp">
           <span class="metric-label">车体耐久</span>
-          <div class="hp-bar-inline"><div class="hp-bar-fill ${hpClass}" style="width:${hpPct}%"></div></div>
-          <span class="metric-val" style="color:${hpPct < 30 ? '#ff3b5c' : '#39ff9e'}">${Math.round(run.hp)}/${run.maxHp}</span>
+          <div class="hp-bar-inline ${hpClass}">
+            <div class="hp-bar-fill ${hpClass}" style="width:${hpPct}%"></div>
+            <div class="hp-bar-ticks" style="background-size:${segPct.toFixed(3)}% 100%;"></div>
+          </div>
+          <span class="metric-val" style="color:${hpColor}">${Math.round(run.hp)}/${run.maxHp} <small style="opacity:0.78;font-size:0.74rem;">(${Math.round(hpPct)}%)</small></span>
+          ${hpWarnTag}
         </div>
         <div class="metric-item">
           <span class="metric-label">赛博币</span>
@@ -321,6 +333,16 @@ export function renderMapScreen(
           })
           .join('');
 
+  const hpPct = Math.max(0, Math.min(100, (run.hp / Math.max(1, run.maxHp)) * 100));
+  const mapHpBanner =
+    hpPct < 55
+      ? `
+        <div class="hull-alert-banner ${hpPct < 35 ? 'critical' : 'warn'}">
+          <span>${hpPct < 35 ? '🚨 耐久危急警告' : '⚠️ 残血继承提醒'}：当前车体耐久仅剩 <strong>${Math.round(run.hp)} / ${run.maxHp} (${Math.round(hpPct)}%)</strong>，将直接带入下一关卡！建议优先留意 🔧 维修站或稳健走位。</span>
+        </div>
+      `
+      : '';
+
   container.innerHTML = `
     <div class="screen">
       ${renderTopBarHtml(run, muted)}
@@ -328,12 +350,14 @@ export function renderMapScreen(
       <div style="display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:10px;">
         <div>
           <h2 style="font-size:1.35rem;font-weight:900;letter-spacing:0.06em;">巡回大奖赛路线图 // GRAND PRIX ROUTE</h2>
-          <p style="font-size:0.84rem;color:#94a3b8;margin-top:3px;">点击高亮节点出发！权衡维修站回血、黑市淘神装与精英赏金风险。</p>
+          <p style="font-size:0.84rem;color:#94a3b8;margin-top:3px;">点击高亮节点出发！车体耐久跨关卡继承，请合理规划维修站回血、黑市改装与精英风险。</p>
         </div>
         <div class="mono" style="font-size:0.82rem;color:#00f0ff;">
           极速 ${stats.topSpeed} · 武装：${wpnDef.name} Lv.${run.parts.weapon.level}
         </div>
       </div>
+
+      ${mapHpBanner}
 
       <div class="map-shell">
         <div class="map-board">
@@ -686,6 +710,15 @@ export function renderRaceDebrief(
       `
       : '';
 
+  const curHp = Math.round(run.hp);
+  const hpPct = Math.max(0, Math.min(100, (curHp / Math.max(1, run.maxHp)) * 100));
+  const hpClass = hpPct < 35 ? 'low' : hpPct < 60 ? 'mid' : '';
+  const hpColor = hpPct < 35 ? '#ff3b5c' : hpPct < 60 ? '#ffaa00' : '#39ff9e';
+  const hpDelta = result.remainingHp - result.startHp;
+  const deltaStr = hpDelta === 0 ? '无损' : hpDelta > 0 ? `+${hpDelta} HP` : `${hpDelta} HP`;
+  const deltaColor = hpDelta < 0 ? '#ff3b5c' : hpDelta > 0 ? '#39ff9e' : '#94a3b8';
+  const segPct = Math.max(4, (25 / Math.max(25, run.maxHp)) * 100);
+
   container.innerHTML = `
     <div class="modal-backdrop">
       <div class="modal-card">
@@ -698,7 +731,29 @@ export function renderRaceDebrief(
           <div class="result-tile"><div class="result-tile-label">最终名次</div><div class="result-tile-val">#${result.rank} / ${result.totalRacers}</div></div>
           <div class="result-tile"><div class="result-tile-label">击毁敌车 KO</div><div class="result-tile-val" style="color:#ff3b7f;">${result.kos}</div></div>
           <div class="result-tile"><div class="result-tile-label">总计赛博币</div><div class="result-tile-val" style="color:#ffe64d;">+$${result.creditsEarned + result.bountyCredits}</div></div>
-          <div class="result-tile"><div class="result-tile-label">剩余耐久 HP</div><div class="result-tile-val" style="color:${result.hpPenalty > 0 ? '#ff9500' : '#39ff9e'};">${result.remainingHp}/${run.maxHp}</div></div>
+          <div class="result-tile"><div class="result-tile-label">本场耐久变化</div><div class="result-tile-val" style="color:${deltaColor};">${deltaStr}</div></div>
+        </div>
+
+        <div class="debrief-hull-box ${hpPct < 35 ? 'critical' : hpPct < 60 ? 'warn' : ''}">
+          <div class="debrief-hull-head">
+            <span>🛡️ 车体耐久（跨关继承）</span>
+            <span class="mono" style="color:${hpColor};font-weight:900;">
+              ${result.startHp} → ${curHp} / ${run.maxHp} (${Math.round(hpPct)}%)
+            </span>
+          </div>
+          <div class="debrief-hull-track">
+            <div class="hp-bar-fill ${hpClass}" style="width:${hpPct}%;"></div>
+            <div class="hp-bar-ticks" style="background-size:${segPct.toFixed(3)}% 100%;"></div>
+          </div>
+          <div class="debrief-hull-note">
+            ${
+              hpPct < 35
+                ? '🚨 警告：当前耐久极低且会直接继承至下一关！下一站极易暴毙，建议优先避战或前往维修站修复。'
+                : hpPct < 60
+                  ? '⚠️ 提示：剩余耐久将继承至下一关，请留意路线中的 🔧 维修站或控制擦墙与敌火伤害。'
+                  : '✓ 剩余耐久将完整带入下一关卡（每格刻度代表 25 点耐久）。'
+            }
+          </div>
         </div>
 
         ${
@@ -1017,13 +1072,6 @@ export function updateRaceHud(
 
       <div class="hud-bottom-left">
         <div class="hud-bar-row">
-          <div class="hud-bar-meta">
-            <span>HULL 车体耐久</span>
-            <span class="mono" id="hud-hp-txt">100/100</span>
-          </div>
-          <div class="hud-bar-track"><div class="hud-bar-fill" id="hud-hp-fill" style="background:#39ff9e;"></div></div>
-        </div>
-        <div class="hud-bar-row">
           <div class="hud-weapon-meta standby" id="hud-wpn-meta">
             <span id="hud-wpn-label">⬦ 武装待机 — 拾取菱形充能块</span>
             <span class="mono" id="hud-wpn-txt">STANDBY</span>
@@ -1035,6 +1083,31 @@ export function updateRaceHud(
           <span class="mono" style="font-size:0.72rem;color:#94a3b8;">R 回正</span>
         </div>
         <div class="hud-key-hints">WASD 驾驶 · Space 跳漂 · Shift 氮气 · 拾取菱形武装</div>
+      </div>
+
+      <div class="hud-hp-dock-wrap">
+        <div class="hud-entry-hp-pill" id="hud-entry-hp-pill"></div>
+        <div class="hud-dmg-feed" id="hud-dmg-feed"></div>
+        <div class="hud-hp-dock" id="hud-hp-dock">
+          <div class="hud-hp-head">
+            <div class="hud-hp-title-group">
+              <span class="hud-hp-label" id="hud-hp-label">HULL 车体耐久</span>
+              <span class="hud-shield-pill hidden" id="hud-shield-pill">🛡️ +0</span>
+            </div>
+            <div class="hud-hp-num-group">
+              <span class="hud-hp-hit-pop" id="hud-hp-hit-pop"></span>
+              <span class="hud-hp-cur mono" id="hud-hp-cur">100</span>
+              <span class="hud-hp-max mono" id="hud-hp-max">/100</span>
+              <span class="hud-hp-pct mono" id="hud-hp-pct">100%</span>
+            </div>
+          </div>
+          <div class="hud-hp-track">
+            <div class="hud-hp-trail" id="hud-hp-trail" style="width:100%;"></div>
+            <div class="hud-hp-fill" id="hud-hp-fill" style="width:100%;"></div>
+            <div class="hud-shield-fill" id="hud-shield-fill" style="width:0%;"></div>
+            <div class="hud-hp-ticks" id="hud-hp-ticks"></div>
+          </div>
+        </div>
       </div>
 
       <div class="hud-speed-arcade">
@@ -1092,12 +1165,127 @@ export function updateRaceHud(
     }
   }
 
-  const hpTxt = q('#hud-hp-txt');
-  if (hpTxt) hpTxt.textContent = `${Math.max(0, Math.round(p.hp))}/${p.maxHp}`;
+  // Primary Bottom-Center Hull & Damage Feedback Dock
+  const hpCur = Math.max(0, Math.round(p.hp));
+  const trailPct = Math.max(hpPct, Math.min(100, (engine.playerTrailHp / Math.max(1, p.maxHp)) * 100));
+  const shieldPct = Math.max(0, Math.min(100, (p.shield / Math.max(1, p.maxHp)) * 100));
+  const hpCritical = p.alive && hpPct < 35;
+  const hpMid = !hpCritical && hpPct < 60;
+  const hpColor = hpCritical ? '#ff3b5c' : hpMid ? '#ffaa00' : '#39ff9e';
+
+  const hpDock = q('#hud-hp-dock');
+  if (hpDock) {
+    hpDock.classList.toggle('hit', engine.playerHitShakeTimer > 0);
+    hpDock.classList.toggle('critical', hpCritical);
+    hpDock.classList.toggle('shielded', p.shield > 0);
+    hpDock.classList.toggle('healed', engine.playerHealFlash > 0.15);
+  }
+
+  const hpLabel = q('#hud-hp-label');
+  if (hpLabel) {
+    hpLabel.textContent = hpCritical ? '⚠️ 耐久危急 HULL CRITICAL' : 'HULL 车体耐久';
+    hpLabel.style.color = hpCritical ? '#ff4d6d' : '#cbd5e1';
+  }
+
+  const shieldPill = q('#hud-shield-pill');
+  if (shieldPill) {
+    if (p.shield > 0) {
+      shieldPill.classList.remove('hidden');
+      shieldPill.textContent = `🛡️ 护盾 +${Math.round(p.shield)}`;
+    } else {
+      shieldPill.classList.add('hidden');
+    }
+  }
+
+  const hpHitPop = q('#hud-hp-hit-pop');
+  if (hpHitPop) {
+    if (engine.playerLastHitTimer > 0 && engine.playerLastHitAmount > 0) {
+      hpHitPop.textContent = `-${engine.playerLastHitAmount}`;
+      hpHitPop.style.opacity = `${Math.min(1, engine.playerLastHitTimer * 1.4)}`;
+    } else {
+      hpHitPop.textContent = '';
+      hpHitPop.style.opacity = '0';
+    }
+  }
+
+  const hpCurEl = q('#hud-hp-cur');
+  if (hpCurEl) {
+    hpCurEl.textContent = `${hpCur}`;
+    hpCurEl.style.color = hpColor;
+  }
+  const hpMaxEl = q('#hud-hp-max');
+  if (hpMaxEl) hpMaxEl.textContent = `/${p.maxHp}`;
+  const hpPctEl = q('#hud-hp-pct');
+  if (hpPctEl) {
+    hpPctEl.textContent = `${Math.round(hpPct)}%`;
+    hpPctEl.style.color = hpColor;
+  }
+
+  const hpTrail = q('#hud-hp-trail');
+  if (hpTrail) hpTrail.style.width = `${trailPct}%`;
+
   const hpFill = q('#hud-hp-fill');
   if (hpFill) {
     hpFill.style.width = `${hpPct}%`;
-    hpFill.style.background = hpPct < 30 ? '#ff3b5c' : hpPct < 60 ? '#ffaa00' : '#39ff9e';
+    hpFill.className = `hud-hp-fill${hpCritical ? ' critical' : hpMid ? ' mid' : ''}`;
+  }
+
+  const shieldFill = q('#hud-shield-fill');
+  if (shieldFill) shieldFill.style.width = `${shieldPct}%`;
+
+  const hpTicks = q('#hud-hp-ticks');
+  if (hpTicks) {
+    const segPct = Math.max(4, (25 / Math.max(25, p.maxHp)) * 100);
+    const segStr = `${segPct.toFixed(3)}% 100%`;
+    if (hpTicks.dataset.seg !== segStr) {
+      hpTicks.dataset.seg = segStr;
+      hpTicks.style.backgroundSize = segStr;
+    }
+  }
+
+  // Entry HP inheritance notice during countdown + opening 2.8s
+  const entryPill = q('#hud-entry-hp-pill');
+  if (entryPill) {
+    const showEntry = engine.countdown > 0 || engine.raceTime < 2.8;
+    if (showEntry && engine.damageFeed.length === 0) {
+      const startPct = Math.round((engine.startHp / Math.max(1, p.maxHp)) * 100);
+      const cls =
+        startPct < 35
+          ? 'critical'
+          : startPct < 65
+            ? 'warn'
+            : 'info';
+      const msg =
+        engine.startHp < p.maxHp
+          ? `${startPct < 35 ? '🚨 残血入场' : '⚠️ 承接上关耐久'}：${engine.startHp}/${p.maxHp} (${startPct}%)`
+          : engine.node.layer === 0
+            ? `🛡️ 总耐久 ${p.maxHp} HP（每格 25 · 跨关继承）`
+            : `✓ 满耐久入场 ${p.maxHp}/${p.maxHp}（跨关继承）`;
+      entryPill.className = `hud-entry-hp-pill ${cls}`;
+      entryPill.textContent = msg;
+      entryPill.style.opacity = engine.raceTime > 2.0 ? `${Math.max(0, (2.8 - engine.raceTime) / 0.8)}` : '1';
+    } else {
+      entryPill.style.opacity = '0';
+      entryPill.textContent = '';
+    }
+  }
+
+  // Live compact damage / shield / heal feed chips right above the HP dock
+  const dmgFeedEl = q('#hud-dmg-feed');
+  if (dmgFeedEl) {
+    const feedKey = engine.damageFeed
+      .map((e) => `${e.id}:${e.amount}:${Math.round(e.life * 8)}`)
+      .join('|');
+    if (dmgFeedEl.dataset.key !== feedKey) {
+      dmgFeedEl.dataset.key = feedKey;
+      dmgFeedEl.innerHTML = engine.damageFeed
+        .map((e) => {
+          const alpha = Math.max(0, Math.min(1, (e.life / e.maxLife) * 1.6));
+          const sign = e.kind === 'heal' ? '+' : '-';
+          return `<span class="hud-dmg-chip ${e.kind}" style="opacity:${alpha.toFixed(2)};">${e.icon} <strong>${sign}${e.amount}</strong> ${e.label}</span>`;
+        })
+        .join('');
+    }
   }
 
   // Live Weapon Charge Prism Bar

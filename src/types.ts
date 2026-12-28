@@ -534,6 +534,37 @@ export interface PickupOrb {
   life: number;
 }
 
+export type DamageSourceKind =
+  | 'weapon'
+  | 'ram'
+  | 'wall'
+  | 'mine'
+  | 'laser'
+  | 'fire'
+  | 'lightning'
+  | 'unknown';
+
+export interface DamageDirectionIndicator {
+  /** World-space origin of incoming damage (used to render screen-space directional arc) */
+  originX: number;
+  originY: number;
+  life: number;
+  maxLife: number;
+  intensity: number;
+  color: string;
+}
+
+export interface DamageLogEntry {
+  id: number;
+  amount: number;
+  label: string;
+  icon: string;
+  color: string;
+  kind: 'damage' | 'shield' | 'heal';
+  life: number;
+  maxLife: number;
+}
+
 export interface RaceResult {
   victory: boolean;
   wipeout: boolean;
@@ -548,6 +579,7 @@ export interface RaceResult {
   creditsEarned: number;
   bountyCredits: number;
   betOutcome?: { won: boolean; delta: number; desc: string };
+  startHp: number;
   hpPenalty: number;
   remainingHp: number;
   chipChoices: ChipDef[];

@@ -8,6 +8,9 @@ import {
 import {
   ArcBeam,
   CarEntity,
+  DamageDirectionIndicator,
+  DamageLogEntry,
+  DamageSourceKind,
   FirePatch,
   FloatingText,
   LightningStrike,
@@ -41,6 +44,24 @@ export interface InputState {
   skill: boolean;
   reset: boolean;
 }
+
+interface DamageMeta {
+  source?: DamageSourceKind;
+  originX?: number;
+  originY?: number;
+  isDot?: boolean;
+}
+
+const DAMAGE_SOURCE_META: Record<DamageSourceKind, { label: string; icon: string }> = {
+  weapon: { label: '敌车火力', icon: '💥' },
+  ram: { label: '车体撞击', icon: '💢' },
+  wall: { label: '护栏刮擦', icon: '🧱' },
+  mine: { label: '赛道地雷', icon: '💣' },
+  laser: { label: '激光闸门', icon: '⚡' },
+  fire: { label: '火焰灼烧', icon: '🔥' },
+  lightning: { label: '电磁雷击', icon: '🌩️' },
+  unknown: { label: '车体受损', icon: '⚠️' },
+};
 
 const RIVAL_NAMES = [
   'KRAKEN-04',
@@ -124,8 +145,30 @@ export class RaceEngine {
   public lastCoinGain = 0;
   public empRainTimer = 2.2;
 
+  // Player Hull & Damage Feedback Telemetry
+  public startHp = 100;
+  public playerTrailHp = 100;
+  public playerTrailDelay = 0;
+  public playerDamageFlash = 0;
+  public playerShieldFlash = 0;
+  public playerHealFlash = 0;
+  public playerHitShakeTimer = 0;
+  public playerLastHitAmount = 0;
+  public playerLastHitTimer = 0;
+  public playerLastHitLabel = '';
+  public damageIndicators: DamageDirectionIndicator[] = [];
+  public damageFeed: DamageLogEntry[] = [];
+
   private nextProjId = 1;
   private nextMineId = 500;
+  private nextDamageLogId = 1;
+  private playerHitSfxCooldown = 0;
+  private lowHpBeepTimer = 0.8;
+  private playerDotAccum = 0;
+  private playerDotFlushTimer = 0;
+  private playerDotSource: DamageSourceKind = 'fire';
+  private playerDotColor = '#ff5232';
+  private playerDotOrigin: { x: number; y: number } | null = null;
   private driftWasPressed = false;
   private nitroWasPressed = false;
   private skillWasPressed = false;
@@ -152,6 +195,8 @@ export class RaceEngine {
 
     this.track = generateTrack(node.seed, this.activeMutators, node.type === 'boss', node.biome);
     this.spawnCars();
+    this.startHp = Math.round(this.player.hp);
+    this.playerTrailHp = this.player.hp;
   }
 
   public hasChip(id: string): boolean {
@@ -576,6 +621,7 @@ export class RaceEngine {
 
     if (this.bannerTimer > 0) this.bannerTimer -= clampedDt;
     this.shakeAmount = Math.max(0, this.shakeAmount - clampedDt * 28);
+    this.updatePlayerFeedback(clampedDt);
 
     // Pre-race countdown
     if (this.countdown > 0) {
@@ -1481,14 +1527,14 @@ export class RaceEngine {
             this.shakeAmount = Math.max(this.shakeAmount, Math.min(10, vOut * 0.03));
             if (this.hasChip('wall_slingshot')) {
               const rawWallDmg = (vOut - 75) * 0.036 * 0.3;
-              if (rawWallDmg >= 1) this.dealDamage(null, car, rawWallDmg, '#ff9500');
+              if (rawWallDmg >= 1) this.dealDamage(null, car, rawWallDmg, '#ff9500', { source: 'wall' });
               car.nitro = Math.min(car.nitroCap, car.nitro + 18);
               car.vx += proj.point.tx * 175;
               car.vy += proj.point.ty * 175;
               this.addFloatingText(car.x, car.y, car.z, '弹射加速! +N2O', '#ffe64d', 1.0);
             } else {
               const rawWallDmg = Math.min(14, (vOut - 75) * 0.032);
-              this.dealDamage(null, car, rawWallDmg, '#ff5232');
+              this.dealDamage(null, car, rawWallDmg, '#ff5232', { source: 'wall' });
             }
           }
         }
@@ -1826,7 +1872,7 @@ export class RaceEngine {
               );
 
               if (dmgToB >= 3) {
-                this.dealDamage(a, b, dmgToB, '#ff9500');
+                this.dealDamage(a, b, dmgToB, '#ff9500', { source: 'ram', originX: a.x, originY: a.y });
                 if (a.isPlayer) {
                   let vampRatio = this.run.chassisId === 'anvil_breaker' ? 0.12 : 0;
                   if (this.hasChip('vampiric_bumper')) vampRatio += 0.18;
@@ -1834,6 +1880,7 @@ export class RaceEngine {
                     const heal = Math.min(18, Math.round(dmgToB * vampRatio));
                     if (heal > 0) {
                       a.hp = Math.min(a.maxHp, a.hp + heal);
+                      this.recordPlayerHeal(heal, '撞击吸血');
                       this.addFloatingText(a.x, a.y, a.z + 10, `+${heal} HP`, '#39ff9e', 0.95);
                     }
                   }
@@ -1843,7 +1890,7 @@ export class RaceEngine {
                 }
               }
               if (dmgToA >= 3) {
-                this.dealDamage(b, a, dmgToA, '#ff5232');
+                this.dealDamage(b, a, dmgToA, '#ff5232', { source: 'ram', originX: b.x, originY: b.y });
               }
 
               if (a.isPlayer || b.isPlayer) {
@@ -1858,9 +1905,199 @@ export class RaceEngine {
     }
   }
 
-  public dealDamage(attacker: CarEntity | null, target: CarEntity, rawAmount: number, color: string) {
+  private updatePlayerFeedback(dt: number) {
+    if (this.playerDamageFlash > 0) {
+      this.playerDamageFlash = Math.max(0, this.playerDamageFlash - dt * 2.5);
+    }
+    if (this.playerShieldFlash > 0) {
+      this.playerShieldFlash = Math.max(0, this.playerShieldFlash - dt * 3.0);
+    }
+    if (this.playerHealFlash > 0) {
+      this.playerHealFlash = Math.max(0, this.playerHealFlash - dt * 2.4);
+    }
+    if (this.playerHitShakeTimer > 0) {
+      this.playerHitShakeTimer = Math.max(0, this.playerHitShakeTimer - dt);
+    }
+    if (this.playerHitSfxCooldown > 0) {
+      this.playerHitSfxCooldown = Math.max(0, this.playerHitSfxCooldown - dt);
+    }
+    if (this.playerLastHitTimer > 0) {
+      this.playerLastHitTimer = Math.max(0, this.playerLastHitTimer - dt);
+      if (this.playerLastHitTimer <= 0) {
+        this.playerLastHitAmount = 0;
+        this.playerLastHitLabel = '';
+      }
+    }
+
+    // Delayed white/red HP trail bar catches down smoothly after brief pause
+    if (this.player) {
+      if (this.player.hp >= this.playerTrailHp) {
+        this.playerTrailHp = this.player.hp;
+        this.playerTrailDelay = 0;
+      } else if (this.playerTrailDelay > 0) {
+        this.playerTrailDelay = Math.max(0, this.playerTrailDelay - dt);
+      } else {
+        const catchSpeed = Math.max(24, this.player.maxHp * 0.55);
+        this.playerTrailHp = Math.max(this.player.hp, this.playerTrailHp - catchSpeed * dt);
+      }
+    }
+
+    // Flush aggregated continuous DoT (e.g. fire patches) cleanly every ~0.26s
+    if (this.playerDotAccum > 0) {
+      this.playerDotFlushTimer -= dt;
+      if (this.playerDotFlushTimer <= 0 || this.playerDotAccum >= 8 || !this.player?.alive) {
+        const amt = this.playerDotAccum;
+        const src = this.playerDotSource;
+        const col = this.playerDotColor;
+        const orig = this.playerDotOrigin;
+        this.playerDotAccum = 0;
+        this.playerDotOrigin = null;
+        if (amt >= 0.6) {
+          this.emitPlayerDamageCallout(amt, src, col, orig, true);
+        }
+      }
+    }
+
+    for (let i = this.damageIndicators.length - 1; i >= 0; i--) {
+      this.damageIndicators[i].life -= dt;
+      if (this.damageIndicators[i].life <= 0) {
+        this.damageIndicators.splice(i, 1);
+      }
+    }
+
+    for (let i = this.damageFeed.length - 1; i >= 0; i--) {
+      this.damageFeed[i].life -= dt;
+      if (this.damageFeed[i].life <= 0) {
+        this.damageFeed.splice(i, 1);
+      }
+    }
+
+    // Subtle cockpit warning beep when hull drops below 30%
+    if (this.countdown <= 0 && !this.finished && this.player?.alive) {
+      const hpRatio = this.player.hp / Math.max(1, this.player.maxHp);
+      if (hpRatio < 0.3) {
+        this.lowHpBeepTimer -= dt;
+        if (this.lowHpBeepTimer <= 0) {
+          sound.playLowHpBeep();
+          this.lowHpBeepTimer = 2.6;
+        }
+      } else {
+        this.lowHpBeepTimer = 0.5;
+      }
+    }
+  }
+
+  private pushDamageFeed(
+    kind: 'damage' | 'shield' | 'heal',
+    amount: number,
+    label: string,
+    icon: string,
+    color: string,
+  ) {
+    const rounded = Math.max(1, Math.round(amount));
+    const head = this.damageFeed[0];
+    if (head && head.kind === kind && head.label === label && head.life > head.maxLife - 0.55) {
+      head.amount += rounded;
+      head.life = head.maxLife;
+      return;
+    }
+    this.damageFeed.unshift({
+      id: this.nextDamageLogId++,
+      amount: rounded,
+      label,
+      icon,
+      color,
+      kind,
+      life: 2.1,
+      maxLife: 2.1,
+    });
+    if (this.damageFeed.length > 3) {
+      this.damageFeed.length = 3;
+    }
+  }
+
+  private emitPlayerDamageCallout(
+    amount: number,
+    source: DamageSourceKind,
+    color: string,
+    origin: { x: number; y: number } | null,
+    fromDot = false,
+  ) {
+    const rounded = Math.max(1, Math.round(amount));
+    const meta = DAMAGE_SOURCE_META[source] || DAMAGE_SOURCE_META.unknown;
+
+    if (this.playerLastHitTimer > 0.55) {
+      this.playerLastHitAmount += rounded;
+    } else {
+      this.playerLastHitAmount = rounded;
+    }
+    this.playerLastHitTimer = 1.3;
+    this.playerLastHitLabel = meta.label;
+    this.playerHitShakeTimer = 0.24;
+
+    const severity = Math.min(1, Math.max(0.18, amount / Math.max(1, this.player.maxHp * 0.22)));
+    this.playerDamageFlash = Math.min(1, Math.max(this.playerDamageFlash, 0.36 + severity * 0.64));
+    this.shakeAmount = Math.max(this.shakeAmount, 3.0 + severity * 7.5);
+
+    if (this.playerHitSfxCooldown <= 0) {
+      sound.playPlayerHit(severity);
+      this.playerHitSfxCooldown = fromDot ? 0.22 : 0.11;
+    }
+
+    if (origin) {
+      this.damageIndicators.push({
+        originX: origin.x,
+        originY: origin.y,
+        life: 0.85,
+        maxLife: 0.85,
+        intensity: severity,
+        color: source === 'lightning' ? '#38bdf8' : source === 'fire' ? '#ff6a00' : '#ff2a5f',
+      });
+      if (this.damageIndicators.length > 5) {
+        this.damageIndicators.shift();
+      }
+    }
+
+    this.pushDamageFeed('damage', rounded, meta.label, meta.icon, '#ff3b5c');
+
+    const suffix = fromDot ? ` ${meta.icon}` : '';
+    this.addFloatingText(
+      this.player.x + (Math.random() - 0.5) * 22,
+      this.player.y + (Math.random() - 0.5) * 22,
+      this.player.z + 16,
+      `-${rounded}${suffix}`,
+      '#ff3b5c',
+      amount >= 18 ? 1.25 : amount >= 8 ? 1.05 : 0.92,
+    );
+    void color;
+  }
+
+  private recordPlayerHeal(amount: number, label: string) {
+    const rounded = Math.round(amount);
+    if (rounded <= 0) return;
+    this.playerHealFlash = Math.min(1, Math.max(this.playerHealFlash, 0.55));
+    this.playerTrailHp = Math.max(this.playerTrailHp, this.player.hp);
+    this.pushDamageFeed('heal', rounded, label, '💚', '#39ff9e');
+  }
+
+  public dealDamage(
+    attacker: CarEntity | null,
+    target: CarEntity,
+    rawAmount: number,
+    color: string,
+    meta?: DamageMeta,
+  ) {
     if (!target.alive || rawAmount <= 0) return;
     if (target.phaseTimer > 0 && attacker !== null) return;
+
+    const isDot = !!meta?.isDot;
+    const source: DamageSourceKind = meta?.source ?? (attacker ? 'weapon' : 'unknown');
+    const origin =
+      meta?.originX !== undefined && meta?.originY !== undefined
+        ? { x: meta.originX, y: meta.originY }
+        : attacker
+          ? { x: attacker.x, y: attacker.y }
+          : null;
 
     let amount = rawAmount;
     if (attacker && !attacker.isPlayer && !target.isPlayer) {
@@ -1870,12 +2107,33 @@ export class RaceEngine {
       amount *= 1.3;
     }
     amount *= 1 - target.armorDr;
-    amount = Math.max(1, amount);
+    // Do NOT clamp fractional per-frame DoT up to 1.0 (fixes 60–144 FPS fire-patch melt!)
+    amount = isDot ? Math.max(0.01, amount) : Math.max(1, amount);
 
     if (target.shield > 0) {
       const absorbed = Math.min(target.shield, amount);
       target.shield -= absorbed;
       amount -= absorbed;
+      if (target.isPlayer) {
+        this.playerShieldFlash = Math.min(1, Math.max(this.playerShieldFlash, 0.55));
+        if (!isDot && absorbed >= 1) {
+          if (this.playerHitSfxCooldown <= 0) {
+            sound.playShieldHit();
+            this.playerHitSfxCooldown = 0.1;
+          }
+          this.pushDamageFeed('shield', absorbed, '护盾吸收', '🛡️', '#00f0ff');
+          if (amount <= 0) {
+            this.addFloatingText(
+              target.x + (Math.random() - 0.5) * 18,
+              target.y + (Math.random() - 0.5) * 18,
+              target.z + 14,
+              `护盾 -${Math.round(absorbed)}`,
+              '#00f0ff',
+              0.92,
+            );
+          }
+        }
+      }
       if (amount <= 0) {
         this.spawnParticles(target.x, target.y, target.z + 10, 6, '#00f0ff', 40, 140, 3, 0.25);
         return;
@@ -1884,6 +2142,22 @@ export class RaceEngine {
 
     target.hp -= amount;
     target.hitFlashTimer = 0.14;
+
+    if (target.isPlayer) {
+      this.playerTrailDelay = 0.36;
+      if (isDot) {
+        this.playerDotAccum += amount;
+        this.playerDotSource = source;
+        this.playerDotColor = color;
+        if (origin) this.playerDotOrigin = origin;
+        if (this.playerDotFlushTimer <= 0) {
+          this.playerDotFlushTimer = 0.26;
+        }
+        this.playerDamageFlash = Math.max(this.playerDamageFlash, 0.26);
+      } else {
+        this.emitPlayerDamageCallout(amount, source, color, origin, false);
+      }
+    }
 
     if (attacker?.isPlayer && this.hasChip('static_vuln')) {
       target.shockedTimer = Math.max(target.shockedTimer, 3.0);
@@ -1918,13 +2192,13 @@ export class RaceEngine {
       }
     }
 
-    if ((target.isPlayer || attacker?.isPlayer) && amount >= 6) {
+    if (!target.isPlayer && attacker?.isPlayer && amount >= 6) {
       this.addFloatingText(
         target.x + (Math.random() - 0.5) * 18,
         target.y + (Math.random() - 0.5) * 18,
         target.z + 12,
         `-${Math.round(amount)}`,
-        target.isPlayer ? '#ff3b5c' : color,
+        color,
         amount > 24 ? 1.15 : 0.9,
       );
     }
@@ -1963,6 +2237,7 @@ export class RaceEngine {
     if (this.hasChip('scrap_harvester')) {
       earned += 45;
       this.player.hp = Math.min(this.player.maxHp, this.player.hp + 20);
+      this.recordPlayerHeal(20, '击毁掠夺');
       this.addFloatingText(this.player.x, this.player.y, this.player.z + 14, '+20 HP 掠夺!', '#39ff9e', 1.1);
     }
 
@@ -2119,7 +2394,7 @@ export class RaceEngine {
             this.shakeAmount = Math.max(this.shakeAmount, 11);
           }
           const owner = m.ownerId ? this.cars.find((c) => c.id === m.ownerId) || null : null;
-          this.dealDamage(owner, car, m.damage, '#ff9500');
+          this.dealDamage(owner, car, m.damage, '#ff9500', { source: 'mine', originX: m.x, originY: m.y });
           car.vx *= 0.72;
           car.vy *= 0.72;
           break;
@@ -2141,7 +2416,11 @@ export class RaceEngine {
         const d = pointToSegmentDist(car.x, car.y, gate.x1, gate.y1, gate.x2, gate.y2);
         if (d < 18) {
           this.laserHitCooldown.set(car.id, 0.75);
-          this.dealDamage(null, car, 18, '#ff2a5f');
+          this.dealDamage(null, car, 18, '#ff2a5f', {
+            source: 'laser',
+            originX: (gate.x1 + gate.x2) * 0.5,
+            originY: (gate.y1 + gate.y2) * 0.5,
+          });
           car.shockedTimer = Math.max(car.shockedTimer, 1.1);
           this.spawnParticles(car.x, car.y, car.z + 10, 14, '#ff2a5f', 60, 220, 3.5, 0.35);
           if (car.isPlayer) {
@@ -2230,7 +2509,11 @@ export class RaceEngine {
         if (!car.alive || car.id === p.ownerId || car.phaseTimer > 0) continue;
         if (Math.hypot(car.x - p.x, car.y - p.y) < 22 + p.radius) {
           const owner = this.cars.find((c) => c.id === p.ownerId) || null;
-          this.dealDamage(owner, car, p.damage, p.color);
+          this.dealDamage(owner, car, p.damage, p.color, {
+            source: 'weapon',
+            originX: owner ? owner.x : p.x,
+            originY: owner ? owner.y : p.y,
+          });
           this.spawnParticles(p.x, p.y, p.z, 8, p.color, 40, 160, 3.2, 0.25);
           if (owner) this.tryArcChain(owner, car, p.damage * 0.6, false);
           hit = true;
@@ -2255,7 +2538,12 @@ export class RaceEngine {
         if (!car.alive || car.id === fp.ownerId || car.phaseTimer > 0 || car.z - fp.z > 20) continue;
         if (Math.hypot(car.x - fp.x, car.y - fp.y) < fp.radius + 14) {
           const owner = this.cars.find((c) => c.id === fp.ownerId) || null;
-          this.dealDamage(owner, car, fp.damagePerSec * dt, fp.color);
+          this.dealDamage(owner, car, fp.damagePerSec * dt, fp.color, {
+            source: 'fire',
+            originX: fp.x,
+            originY: fp.y,
+            isDot: true,
+          });
         }
       }
     }
@@ -2286,7 +2574,11 @@ export class RaceEngine {
         for (const car of this.cars) {
           if (!car.alive || car.phaseTimer > 0 || car.id === ls.ownerId) continue;
           if (Math.hypot(car.x - ls.x, car.y - ls.y) <= ls.radius + 10) {
-            this.dealDamage(owner, car, ls.damage, '#38bdf8');
+            this.dealDamage(owner, car, ls.damage, '#38bdf8', {
+              source: 'lightning',
+              originX: ls.x,
+              originY: ls.y,
+            });
             car.shockedTimer = Math.max(car.shockedTimer, 1.8);
           }
         }
@@ -2306,6 +2598,7 @@ export class RaceEngine {
       if (this.player.alive && Math.hypot(this.player.x - orb.x, this.player.y - orb.y) < 46) {
         if (orb.kind === 'repair') {
           this.player.hp = Math.min(this.player.maxHp, this.player.hp + orb.value);
+          this.recordPlayerHeal(orb.value, '赛道维修球');
           this.addFloatingText(this.player.x, this.player.y, this.player.z + 14, `+${orb.value} HP`, '#39ff9e', 1.1);
           sound.playBoost(1.3);
         }
@@ -2476,6 +2769,7 @@ export class RaceEngine {
       creditsEarned,
       bountyCredits: this.bountyCredits,
       betOutcome,
+      startHp: this.startHp,
       hpPenalty,
       remainingHp,
       chipChoices,

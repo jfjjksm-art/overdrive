@@ -2284,6 +2284,8 @@ export class RaceRenderer {
       this.drawRainOverlay(ctx, w, h, engine.raceTime);
     }
 
+    this.drawDamageFeedbackOverlay(ctx, engine, w, h);
+
     // 3D-Projected Enemy HP Bars & Target Lock-On Reticle
     for (const car of engine.cars) {
       if (car.isPlayer || !car.alive) continue;
@@ -2373,11 +2375,11 @@ export class RaceRenderer {
 
     this.drawRearThreatRadar(ctx, engine, w, h);
 
-    // Mario Kart Drift Charge Bar
+    // Mario Kart Drift Charge Bar (stacked cleanly above bottom-center Hull Dock & Rear Radar)
     if (p.alive && p.isDrifting) {
       const barW = 148;
       const bx = w * 0.5 - barW * 0.5;
-      const by = h - 76;
+      const by = h - 122;
       const prog = Math.min(1, p.driftCharge / 2.5);
       const col =
         p.driftTier === 3
@@ -2428,6 +2430,128 @@ export class RaceRenderer {
     this.drawMinimap(ctx, engine, w, h);
   }
 
+  private drawDamageFeedbackOverlay(
+    ctx: CanvasRenderingContext2D,
+    engine: RaceEngine,
+    w: number,
+    h: number,
+  ) {
+    const p = engine.player;
+    const cx = w * 0.5;
+    const cy = h * 0.5;
+    const innerR = Math.min(w, h) * 0.3;
+    const outerR = Math.hypot(cx, cy) * 1.05;
+
+    // 1. Low-HP persistent crimson heartbeat vignette (< 35% HP)
+    const hpRatio = p.alive ? Math.max(0, p.hp / Math.max(1, p.maxHp)) : 0;
+    if (p.alive && hpRatio < 0.35) {
+      const danger = (0.35 - hpRatio) / 0.35; // 0..1
+      const pulse = 0.55 + 0.45 * Math.sin(performance.now() * 0.001 * (4.8 + danger * 5.2));
+      const alpha = (0.14 + danger * 0.28) * pulse;
+      ctx.save();
+      const grad = ctx.createRadialGradient(cx, cy, innerR * 0.9, cx, cy, outerR);
+      grad.addColorStop(0, 'rgba(255, 24, 68, 0)');
+      grad.addColorStop(0.68, `rgba(255, 24, 68, ${(alpha * 0.32).toFixed(3)})`);
+      grad.addColorStop(1, `rgba(255, 18, 56, ${alpha.toFixed(3)})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
+
+    // 2. Instant damage hit crimson flash + crisp inner perimeter rim
+    if (engine.playerDamageFlash > 0.01) {
+      const f = engine.playerDamageFlash;
+      ctx.save();
+      const grad = ctx.createRadialGradient(cx, cy, innerR * 0.78, cx, cy, outerR);
+      grad.addColorStop(0, 'rgba(255, 20, 60, 0)');
+      grad.addColorStop(0.62, `rgba(255, 20, 60, ${(f * 0.22).toFixed(3)})`);
+      grad.addColorStop(1, `rgba(255, 16, 56, ${(f * 0.62).toFixed(3)})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+
+      ctx.strokeStyle = `rgba(255, 42, 95, ${(f * 0.85).toFixed(3)})`;
+      ctx.lineWidth = 4 + f * 6;
+      ctx.strokeRect(2, 2, w - 4, h - 4);
+      ctx.restore();
+    }
+
+    // 3. Shield absorption cyan edge shimmer
+    if (engine.playerShieldFlash > 0.01) {
+      const f = engine.playerShieldFlash;
+      ctx.save();
+      const grad = ctx.createRadialGradient(cx, cy, innerR, cx, cy, outerR);
+      grad.addColorStop(0, 'rgba(0, 240, 255, 0)');
+      grad.addColorStop(1, `rgba(0, 240, 255, ${(f * 0.34).toFixed(3)})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
+
+    // 4. Heal emerald edge glow
+    if (engine.playerHealFlash > 0.01) {
+      const f = engine.playerHealFlash;
+      ctx.save();
+      const grad = ctx.createRadialGradient(cx, cy, innerR, cx, cy, outerR);
+      grad.addColorStop(0, 'rgba(57, 255, 158, 0)');
+      grad.addColorStop(1, `rgba(57, 255, 158, ${(f * 0.24).toFixed(3)})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
+
+    // 5. Directional damage arcs oriented relative to player heading
+    if (p.alive && engine.damageIndicators.length > 0) {
+      const fx = Math.cos(p.angle);
+      const fy = Math.sin(p.angle);
+      const rx = -fy;
+      const ry = fx;
+      const ringR = Math.min(w, h) * 0.22;
+      const ringCy = h * 0.52;
+
+      for (const ind of engine.damageIndicators) {
+        const dx = ind.originX - p.x;
+        const dy = ind.originY - p.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist < 4) continue;
+        const fwd = dx * fx + dy * fy;
+        const right = dx * rx + dy * ry;
+        const screenAngle = Math.atan2(-fwd, right);
+        const alpha = Math.min(1, (ind.life / ind.maxLife) * 1.25) * (0.65 + ind.intensity * 0.35);
+        const arcSpan = 0.26 + ind.intensity * 0.14;
+
+        ctx.save();
+        ctx.translate(cx, ringCy);
+        ctx.globalAlpha = alpha;
+        ctx.strokeStyle = ind.color;
+        ctx.shadowColor = ind.color;
+        ctx.shadowBlur = 14;
+        ctx.lineCap = 'round';
+        ctx.lineWidth = 4 + ind.intensity * 3.5;
+        ctx.beginPath();
+        ctx.arc(0, 0, ringR, screenAngle - arcSpan, screenAngle + arcSpan);
+        ctx.stroke();
+
+        // Outward directional chevron pointer
+        const tipR = ringR + 14;
+        const baseR = ringR + 3;
+        const tx = Math.cos(screenAngle) * tipR;
+        const ty = Math.sin(screenAngle) * tipR;
+        const lx = Math.cos(screenAngle - 0.08) * baseR;
+        const ly = Math.sin(screenAngle - 0.08) * baseR;
+        const rx2 = Math.cos(screenAngle + 0.08) * baseR;
+        const ry2 = Math.sin(screenAngle + 0.08) * baseR;
+        ctx.fillStyle = ind.color;
+        ctx.beginPath();
+        ctx.moveTo(tx, ty);
+        ctx.lineTo(lx, ly);
+        ctx.lineTo(rx2, ry2);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+      }
+    }
+  }
+
   private drawRearThreatRadar(ctx: CanvasRenderingContext2D, engine: RaceEngine, w: number, h: number) {
     const p = engine.player;
     if (!p.alive) return;
@@ -2447,7 +2571,7 @@ export class RaceRenderer {
 
       const sideDot = (dx * rx + dy * ry) / dist;
       const ix = w * 0.5 + sideDot * Math.min(260, w * 0.28);
-      const iy = h - 26;
+      const iy = h - 88;
       const urgency = 1 - dist / 340;
 
       ctx.save();
