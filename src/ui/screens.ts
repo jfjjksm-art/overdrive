@@ -756,6 +756,8 @@ export function renderRaceDebrief(
           </div>
         </div>
 
+        ${renderDamageStatsHtml(result)}
+
         ${
           result.hpPenalty > 0
             ? `<div style="font-size:0.85rem;color:#ff9500;padding:8px 12px;background:rgba(255,149,0,0.12);border-radius:6px;">⚠️ 未进入前 ${result.qualifyRank} 名晋级线！强行突破安保防线损失了 ${result.hpPenalty} 点车体耐久。</div>`
@@ -803,6 +805,74 @@ export function renderRaceDebrief(
   });
 }
 
+function renderDamageStatsHtml(result: RaceResult, stageMeta?: { title: string; maxHp: number }): string {
+  const stats = result.damageStats;
+  const totalBucketDmg = stats.breakdown.reduce((acc, b) => acc + b.totalDamage, 0);
+  const denom = Math.max(1, totalBucketDmg);
+
+  const summaryPills = [
+    `<span class="dmg-stat-pill dmg">总扣血 <strong>-${stats.totalDamage} HP</strong></span>`,
+    stats.shieldAbsorbed > 0
+      ? `<span class="dmg-stat-pill shield">🛡️ 护盾抵挡 <strong>${stats.shieldAbsorbed}</strong></span>`
+      : '',
+    stats.totalHealed > 0
+      ? `<span class="dmg-stat-pill heal">💚 本场回血 <strong>+${stats.totalHealed} HP</strong></span>`
+      : '',
+    stageMeta
+      ? `<span class="dmg-stat-pill entry">入场 <strong>${result.startHp}</strong> → 结算 <strong>${result.remainingHp}/${stageMeta.maxHp}</strong></span>`
+      : '',
+  ]
+    .filter(Boolean)
+    .join('');
+
+  const fatalBanner = stats.fatalHit
+    ? `
+      <div class="dmg-fatal-strip">
+        ☠️ 致命一击：<strong>${stats.fatalHit.icon} ${stats.fatalHit.label}</strong>（<strong>-${stats.fatalHit.amount} HP</strong>${stats.fatalHit.attackerName ? ` · 来自 ${stats.fatalHit.attackerName}` : ''}）
+      </div>
+    `
+    : '';
+
+  const rowsHtml =
+    stats.breakdown.length === 0
+      ? `<div class="dmg-stat-empty">✨ 本关完美无伤（0 点耐久损失）</div>`
+      : stats.breakdown
+          .map((b, idx) => {
+            const sharePct = Math.round((b.totalDamage / denom) * 100);
+            const barW = Math.max(4, Math.min(100, (b.totalDamage / denom) * 100));
+            return `
+              <div class="dmg-stat-row ${idx === 0 ? 'top-cause' : ''}">
+                <div class="dmg-stat-row-top">
+                  <div class="dmg-stat-name">
+                    <span>${b.icon}</span>
+                    <strong>${b.label}</strong>
+                    <span class="dmg-stat-meta mono">${b.hits} 次 · 单次最高 -${b.maxSingleHit}</span>
+                  </div>
+                  <div class="dmg-stat-val mono">
+                    <strong style="color:${b.color};">-${b.totalDamage} HP</strong>
+                    <span class="dmg-stat-pct">${sharePct}%</span>
+                  </div>
+                </div>
+                <div class="dmg-stat-bar-track">
+                  <div class="dmg-stat-bar-fill" style="width:${barW.toFixed(1)}%;background:${b.color};"></div>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+
+  return `
+    <div class="dmg-stats-card">
+      <div class="dmg-stats-head">
+        <div class="dmg-stats-title">📊 ${stageMeta ? `${stageMeta.title} · ` : ''}本关扣血原因统计</div>
+        <div class="dmg-stats-pills">${summaryPills}</div>
+      </div>
+      ${fatalBanner}
+      <div class="dmg-stats-list">${rowsHtml}</div>
+    </div>
+  `;
+}
+
 export function renderEndScreen(
   container: HTMLElement,
   run: RunState,
@@ -810,6 +880,7 @@ export function renderEndScreen(
   newlyUnlocked: string[],
   heatUnlocked: number | null,
   callbacks: { onPlayAgain: () => void; onBackGarage: () => void },
+  lastRace?: { result: RaceResult; node: TourNode },
 ) {
   const chassis = getChassisDef(run.chassisId);
   const chipPills = run.chips
@@ -819,15 +890,22 @@ export function renderEndScreen(
     })
     .join('');
 
+  const lastStageBreakdown = lastRace
+    ? renderDamageStatsHtml(lastRace.result, {
+        title: `第 ${lastRace.node.layer + 1} 站「${lastRace.node.title}」`,
+        maxHp: run.maxHp,
+      })
+    : '';
+
   container.innerHTML = `
     <div class="screen screen-centered">
-      <div class="modal-card" style="max-width:700px;border-color:${won ? '#39ff9e' : '#ff3b5c'};">
+      <div class="modal-card" style="max-width:740px;border-color:${won ? '#39ff9e' : '#ff3b5c'};">
         <div class="mono" style="font-size:0.82rem;color:${won ? '#39ff9e' : '#ff3b5c'};letter-spacing:0.12em;">
           ${won ? 'GRAND PRIX CHAMPION // 巡回赛冠军' : 'CHASSIS DESTROYED // 爆车淘汰'}
         </div>
         <h2 style="font-size:2rem;font-weight:900;">${won ? '制霸赛博巡回赛！' : '车体彻底解体'}</h2>
         <p style="font-size:0.9rem;color:#cbd5e1;">
-          ${won ? `你驾驶【${chassis.name}】在 HEAT ${run.heat} 难度下击败终点赛博王牌，夺得 OVERDRIVE 冠军！` : `你的【${chassis.name}】在第 ${run.completedNodes + 1} 站折戟沉沙。整理构筑，再来一局！`}
+          ${won ? `你驾驶【${chassis.name}】在 HEAT ${run.heat} 难度下击败终点赛博王牌，夺得 OVERDRIVE 冠军！` : `你的【${chassis.name}】在第 ${run.completedNodes + 1} 站折戟沉沙。对照下方扣血统计看看主要失血点吧！`}
         </p>
 
         <div class="result-grid">
@@ -836,6 +914,8 @@ export function renderEndScreen(
           <div class="result-tile"><div class="result-tile-label">总竞速用时</div><div class="result-tile-val" style="color:#00f0ff;">${formatTime(run.totalTime)}</div></div>
           <div class="result-tile"><div class="result-tile-label">芯片构筑数</div><div class="result-tile-val" style="color:#ffe64d;">${run.chips.length}</div></div>
         </div>
+
+        ${lastStageBreakdown}
 
         ${
           newlyUnlocked.length > 0 || heatUnlocked !== null

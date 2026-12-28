@@ -1457,3 +1457,155 @@ html, body {
     padding: 8px 10px;
   }
 }
+
+/* Per-Stage Damage Breakdown Statistics Card */
+.dmg-stats-card {
+  background: var(--bg-1);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.dmg-stats-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.dmg-stats-title {
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: #e2e8f0;
+  letter-spacing: 0.03em;
+}
+
+.dmg-stats-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.dmg-stat-pill {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #cbd5e1;
+}
+
+.dmg-stat-pill.dmg {
+  background: rgba(255, 59, 92, 0.14);
+  border-color: rgba(255, 59, 92, 0.45);
+  color: #ffc2cf;
+}
+
+.dmg-stat-pill.shield {
+  background: rgba(0, 240, 255, 0.12);
+  border-color: rgba(0, 240, 255, 0.45);
+  color: #a5f3fc;
+}
+
+.dmg-stat-pill.heal {
+  background: rgba(57, 255, 158, 0.12);
+  border-color: rgba(57, 255, 158, 0.45);
+  color: #bbf7d0;
+}
+
+.dmg-stat-pill.entry {
+  background: rgba(148, 163, 184, 0.14);
+  border-color: rgba(148, 163, 184, 0.35);
+  color: #e2e8f0;
+}
+
+.dmg-fatal-strip {
+  font-size: 0.82rem;
+  color: #ffd0d8;
+  background: rgba(255, 42, 95, 0.18);
+  border: 1px solid rgba(255, 59, 92, 0.65);
+  border-radius: 6px;
+  padding: 7px 10px;
+}
+
+.dmg-stats-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dmg-stat-empty {
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #39ff9e;
+  padding: 6px 2px;
+}
+
+.dmg-stat-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.025);
+}
+
+.dmg-stat-row.top-cause {
+  background: rgba(255, 59, 92, 0.08);
+  border: 1px solid rgba(255, 59, 92, 0.25);
+}
+
+.dmg-stat-row-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.dmg-stat-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.83rem;
+  color: #f1f5f9;
+}
+
+.dmg-stat-meta {
+  font-size: 0.72rem;
+  color: #94a3b8;
+  margin-left: 2px;
+}
+
+.dmg-stat-val {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  font-size: 0.86rem;
+}
+
+.dmg-stat-pct {
+  font-size: 0.74rem;
+  color: #94a3b8;
+  min-width: 34px;
+  text-align: right;
+}
+
+.dmg-stat-bar-track {
+  height: 7px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+
+.dmg-stat-bar-fill {
+  height: 100%;
+  border-radius: 99px;
+  box-shadow: 0 0 8px rgba(255, 59, 92, 0.35);
+}
+

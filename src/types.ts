@@ -565,6 +565,29 @@ export interface DamageLogEntry {
   maxLife: number;
 }
 
+export interface DamageStatBucket {
+  key: string;
+  label: string;
+  icon: string;
+  color: string;
+  totalDamage: number;
+  hits: number;
+  maxSingleHit: number;
+}
+
+export interface RaceDamageStats {
+  totalDamage: number;
+  totalHealed: number;
+  shieldAbsorbed: number;
+  breakdown: DamageStatBucket[];
+  fatalHit?: {
+    label: string;
+    icon: string;
+    amount: number;
+    attackerName?: string;
+  };
+}
+
 export interface RaceResult {
   victory: boolean;
   wipeout: boolean;
@@ -582,6 +605,7 @@ export interface RaceResult {
   startHp: number;
   hpPenalty: number;
   remainingHp: number;
+  damageStats: RaceDamageStats;
   chipChoices: ChipDef[];
   partReward?: PartDef;
 }

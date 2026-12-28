@@ -15,6 +15,7 @@ import {
   MetaSave,
   PartDef,
   PartSlot,
+  RaceResult,
   RunState,
   TourNode,
 } from './types';
@@ -302,14 +303,14 @@ class OverdriveApp {
 
     // Wrecked or failed Boss -> immediate end of run
     if (!res.victory) {
-      this.finishRun(false);
+      this.finishRun(false, res, this.activeNode);
       return;
     }
 
     // Won Final Boss -> Grand Prix Victory!
     if (this.activeNode.type === 'boss') {
       this.completeActiveNode();
-      this.finishRun(true);
+      this.finishRun(true, res, this.activeNode);
       return;
     }
 
@@ -481,7 +482,7 @@ class OverdriveApp {
     );
   }
 
-  private finishRun(won: boolean) {
+  private finishRun(won: boolean, lastRaceResult?: RaceResult, lastNode?: TourNode) {
     if (!this.run) {
       this.showTitle();
       return;
@@ -509,10 +510,18 @@ class OverdriveApp {
     const newlyUnlocked = checkMetaUnlocks(this.meta);
     saveMetaSave(this.meta);
 
-    renderEndScreen(this.uiLayer, this.run, won, newlyUnlocked, heatUnlocked, {
-      onPlayAgain: () => this.startNewRun(),
-      onBackGarage: () => this.showTitle(),
-    });
+    renderEndScreen(
+      this.uiLayer,
+      this.run,
+      won,
+      newlyUnlocked,
+      heatUnlocked,
+      {
+        onPlayAgain: () => this.startNewRun(),
+        onBackGarage: () => this.showTitle(),
+      },
+      lastRaceResult && lastNode ? { result: lastRaceResult, node: lastNode } : undefined,
+    );
   }
 
   private rerenderCurrentUi() {

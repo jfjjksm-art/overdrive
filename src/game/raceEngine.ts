@@ -11,6 +11,7 @@ import {
   DamageDirectionIndicator,
   DamageLogEntry,
   DamageSourceKind,
+  DamageStatBucket,
   FirePatch,
   FloatingText,
   LightningStrike,
@@ -18,6 +19,7 @@ import {
   Particle,
   PickupOrb,
   Projectile,
+  RaceDamageStats,
   RaceResult,
   RunState,
   SkidMark,
@@ -50,17 +52,31 @@ interface DamageMeta {
   originX?: number;
   originY?: number;
   isDot?: boolean;
+  statKey?: string;
+  statLabel?: string;
+  statIcon?: string;
+  statColor?: string;
 }
 
-const DAMAGE_SOURCE_META: Record<DamageSourceKind, { label: string; icon: string }> = {
-  weapon: { label: '敌车火力', icon: '💥' },
-  ram: { label: '车体撞击', icon: '💢' },
-  wall: { label: '护栏刮擦', icon: '🧱' },
-  mine: { label: '赛道地雷', icon: '💣' },
-  laser: { label: '激光闸门', icon: '⚡' },
-  fire: { label: '火焰灼烧', icon: '🔥' },
-  lightning: { label: '电磁雷击', icon: '🌩️' },
-  unknown: { label: '车体受损', icon: '⚠️' },
+const DAMAGE_SOURCE_META: Record<DamageSourceKind, { label: string; icon: string; color: string }> = {
+  weapon: { label: '敌车火力', icon: '💥', color: '#ff3b5c' },
+  ram: { label: '车体互撞', icon: '💢', color: '#ff7a00' },
+  wall: { label: '护栏刮擦', icon: '🧱', color: '#f59e0b' },
+  mine: { label: '赛道地雷', icon: '💣', color: '#ff9500' },
+  laser: { label: '激光闸门', icon: '⚡', color: '#ff2a5f' },
+  fire: { label: '火焰灼烧', icon: '🔥', color: '#ff5232' },
+  lightning: { label: '电磁雷击', icon: '🌩️', color: '#38bdf8' },
+  unknown: { label: '车体受损', icon: '⚠️', color: '#94a3b8' },
+};
+
+const PROJECTILE_STAT_META: Record<string, { key: string; label: string; icon: string; color: string }> = {
+  autocannon: { key: 'weapon:autocannon', label: '敌车机炮', icon: '💥', color: '#ff5c7a' },
+  swarm_missile: { key: 'weapon:swarm_missile', label: '蜂群追踪导弹', icon: '🚀', color: '#ff3b5c' },
+  plasma_scatter: { key: 'weapon:plasma_scatter', label: '等离子霰弹', icon: '🔥', color: '#ff7a00' },
+  arc_coil: { key: 'weapon:arc_coil', label: '电弧线圈', icon: '⚡', color: '#38bdf8' },
+  railgun: { key: 'weapon:railgun', label: '磁轨狙击炮', icon: '💠', color: '#ff2a78' },
+  boss_orb: { key: 'weapon:boss_skill', label: 'Boss 技能弹幕', icon: '👑', color: '#ff2a78' },
+  boss_mortar: { key: 'weapon:boss_skill', label: 'Boss 技能弹幕', icon: '👑', color: '#ff6b00' },
 };
 
 const RIVAL_NAMES = [
@@ -169,6 +185,12 @@ export class RaceEngine {
   private playerDotSource: DamageSourceKind = 'fire';
   private playerDotColor = '#ff5232';
   private playerDotOrigin: { x: number; y: number } | null = null;
+  private playerDotStatKey = 'fire';
+  private damageStatBuckets = new Map<string, DamageStatBucket>();
+  private totalPlayerDamageTaken = 0;
+  private totalPlayerHealed = 0;
+  private totalPlayerShieldAbsorbed = 0;
+  private lastFatalHit: RaceDamageStats['fatalHit'] = undefined;
   private driftWasPressed = false;
   private nitroWasPressed = false;
   private skillWasPressed = false;
@@ -1665,7 +1687,16 @@ export class RaceEngine {
         width: 3.5,
       });
       bestTarget.shockedTimer = Math.max(bestTarget.shockedTimer, 2.2);
-      this.dealDamage(car, bestTarget, dmg, '#00f0ff');
+      const arcMeta = PROJECTILE_STAT_META.arc_coil;
+      this.dealDamage(car, bestTarget, dmg, '#00f0ff', {
+        source: 'weapon',
+        originX: car.x,
+        originY: car.y,
+        statKey: arcMeta.key,
+        statLabel: arcMeta.label,
+        statIcon: arcMeta.icon,
+        statColor: arcMeta.color,
+      });
       this.tryArcChain(car, bestTarget, dmg * 0.65, true);
     } else if (car.weaponKind === 'swarm_missile') {
       this.fireHomingSalvo(car, 2, dmg, col);
@@ -1709,11 +1740,20 @@ export class RaceEngine {
         maxLife: 0.26,
         width: 5.5,
       });
+      const railMeta = PROJECTILE_STAT_META.railgun;
       for (const other of this.cars) {
         if (other.id === car.id || !other.alive || other.phaseTimer > 0) continue;
         const d = pointToSegmentDist(other.x, other.y, car.x, car.y, ex, ey);
         if (d < 26) {
-          this.dealDamage(car, other, dmg, car.isPlayer ? '#39ff9e' : '#ff2a78');
+          this.dealDamage(car, other, dmg, car.isPlayer ? '#39ff9e' : '#ff2a78', {
+            source: 'weapon',
+            originX: car.x,
+            originY: car.y,
+            statKey: railMeta.key,
+            statLabel: railMeta.label,
+            statIcon: railMeta.icon,
+            statColor: railMeta.color,
+          });
           this.spawnParticles(other.x, other.y, other.z + 8, 12, '#39ff9e', 50, 200, 3.5, 0.35);
           this.tryArcChain(car, other, dmg * 0.5, false);
         }
@@ -1807,7 +1847,16 @@ export class RaceEngine {
         width: 2.8,
       });
       nearest.shockedTimer = Math.max(nearest.shockedTimer, 2.0);
-      this.dealDamage(attacker, nearest, dmg, '#00f0ff');
+      const arcMeta = PROJECTILE_STAT_META.arc_coil;
+      this.dealDamage(attacker, nearest, dmg, '#00f0ff', {
+        source: 'weapon',
+        originX: hitTarget.x,
+        originY: hitTarget.y,
+        statKey: arcMeta.key,
+        statLabel: arcMeta.label,
+        statIcon: arcMeta.icon,
+        statColor: arcMeta.color,
+      });
     }
   }
 
@@ -1872,7 +1921,14 @@ export class RaceEngine {
               );
 
               if (dmgToB >= 3) {
-                this.dealDamage(a, b, dmgToB, '#ff9500', { source: 'ram', originX: a.x, originY: a.y });
+                this.dealDamage(a, b, dmgToB, '#ff9500', {
+                  source: 'ram',
+                  originX: a.x,
+                  originY: a.y,
+                  ...(a.shieldTimer > 0
+                    ? { statKey: 'ram_shielded', statLabel: '撞击护盾敌车 (×2)', statIcon: '🛡️', statColor: '#ff5232' }
+                    : {}),
+                });
                 if (a.isPlayer) {
                   let vampRatio = this.run.chassisId === 'anvil_breaker' ? 0.12 : 0;
                   if (this.hasChip('vampiric_bumper')) vampRatio += 0.18;
@@ -1890,7 +1946,14 @@ export class RaceEngine {
                 }
               }
               if (dmgToA >= 3) {
-                this.dealDamage(b, a, dmgToA, '#ff5232', { source: 'ram', originX: b.x, originY: b.y });
+                this.dealDamage(b, a, dmgToA, '#ff5232', {
+                  source: 'ram',
+                  originX: b.x,
+                  originY: b.y,
+                  ...(b.shieldTimer > 0
+                    ? { statKey: 'ram_shielded', statLabel: '撞击护盾敌车 (×2)', statIcon: '🛡️', statColor: '#ff5232' }
+                    : {}),
+                });
               }
 
               if (a.isPlayer || b.isPlayer) {
@@ -1902,6 +1965,27 @@ export class RaceEngine {
           }
         }
       }
+    }
+  }
+
+  private recordPlayerDamageStat(
+    key: string,
+    label: string,
+    icon: string,
+    color: string,
+    amount: number,
+    countHit = true,
+  ) {
+    this.totalPlayerDamageTaken += amount;
+    let bucket = this.damageStatBuckets.get(key);
+    if (!bucket) {
+      bucket = { key, label, icon, color, totalDamage: 0, hits: 0, maxSingleHit: 0 };
+      this.damageStatBuckets.set(key, bucket);
+    }
+    bucket.totalDamage += amount;
+    if (countHit) {
+      bucket.hits += 1;
+      bucket.maxSingleHit = Math.max(bucket.maxSingleHit, amount);
     }
   }
 
@@ -1950,8 +2034,14 @@ export class RaceEngine {
         const src = this.playerDotSource;
         const col = this.playerDotColor;
         const orig = this.playerDotOrigin;
+        const statKey = this.playerDotStatKey;
         this.playerDotAccum = 0;
         this.playerDotOrigin = null;
+        const bucket = this.damageStatBuckets.get(statKey);
+        if (bucket) {
+          bucket.hits += 1;
+          bucket.maxSingleHit = Math.max(bucket.maxSingleHit, amt);
+        }
         if (amt >= 0.6) {
           this.emitPlayerDamageCallout(amt, src, col, orig, true);
         }
@@ -2022,9 +2112,13 @@ export class RaceEngine {
     color: string,
     origin: { x: number; y: number } | null,
     fromDot = false,
+    customLabel?: string,
+    customIcon?: string,
   ) {
     const rounded = Math.max(1, Math.round(amount));
     const meta = DAMAGE_SOURCE_META[source] || DAMAGE_SOURCE_META.unknown;
+    const label = customLabel || meta.label;
+    const icon = customIcon || meta.icon;
 
     if (this.playerLastHitTimer > 0.55) {
       this.playerLastHitAmount += rounded;
@@ -2032,7 +2126,7 @@ export class RaceEngine {
       this.playerLastHitAmount = rounded;
     }
     this.playerLastHitTimer = 1.3;
-    this.playerLastHitLabel = meta.label;
+    this.playerLastHitLabel = label;
     this.playerHitShakeTimer = 0.24;
 
     const severity = Math.min(1, Math.max(0.18, amount / Math.max(1, this.player.maxHp * 0.22)));
@@ -2058,9 +2152,9 @@ export class RaceEngine {
       }
     }
 
-    this.pushDamageFeed('damage', rounded, meta.label, meta.icon, '#ff3b5c');
+    this.pushDamageFeed('damage', rounded, label, icon, '#ff3b5c');
 
-    const suffix = fromDot ? ` ${meta.icon}` : '';
+    const suffix = fromDot ? ` ${icon}` : '';
     this.addFloatingText(
       this.player.x + (Math.random() - 0.5) * 22,
       this.player.y + (Math.random() - 0.5) * 22,
@@ -2075,6 +2169,7 @@ export class RaceEngine {
   private recordPlayerHeal(amount: number, label: string) {
     const rounded = Math.round(amount);
     if (rounded <= 0) return;
+    this.totalPlayerHealed += rounded;
     this.playerHealFlash = Math.min(1, Math.max(this.playerHealFlash, 0.55));
     this.playerTrailHp = Math.max(this.playerTrailHp, this.player.hp);
     this.pushDamageFeed('heal', rounded, label, '💚', '#39ff9e');
@@ -2092,6 +2187,11 @@ export class RaceEngine {
 
     const isDot = !!meta?.isDot;
     const source: DamageSourceKind = meta?.source ?? (attacker ? 'weapon' : 'unknown');
+    const srcDefaults = DAMAGE_SOURCE_META[source] || DAMAGE_SOURCE_META.unknown;
+    const statKey = meta?.statKey ?? source;
+    const statLabel = meta?.statLabel ?? srcDefaults.label;
+    const statIcon = meta?.statIcon ?? srcDefaults.icon;
+    const statColor = meta?.statColor ?? srcDefaults.color;
     const origin =
       meta?.originX !== undefined && meta?.originY !== undefined
         ? { x: meta.originX, y: meta.originY }
@@ -2115,6 +2215,7 @@ export class RaceEngine {
       target.shield -= absorbed;
       amount -= absorbed;
       if (target.isPlayer) {
+        this.totalPlayerShieldAbsorbed += absorbed;
         this.playerShieldFlash = Math.min(1, Math.max(this.playerShieldFlash, 0.55));
         if (!isDot && absorbed >= 1) {
           if (this.playerHitSfxCooldown <= 0) {
@@ -2146,16 +2247,19 @@ export class RaceEngine {
     if (target.isPlayer) {
       this.playerTrailDelay = 0.36;
       if (isDot) {
+        this.recordPlayerDamageStat(statKey, statLabel, statIcon, statColor, amount, false);
         this.playerDotAccum += amount;
         this.playerDotSource = source;
         this.playerDotColor = color;
+        this.playerDotStatKey = statKey;
         if (origin) this.playerDotOrigin = origin;
         if (this.playerDotFlushTimer <= 0) {
           this.playerDotFlushTimer = 0.26;
         }
         this.playerDamageFlash = Math.max(this.playerDamageFlash, 0.26);
       } else {
-        this.emitPlayerDamageCallout(amount, source, color, origin, false);
+        this.recordPlayerDamageStat(statKey, statLabel, statIcon, statColor, amount, true);
+        this.emitPlayerDamageCallout(amount, source, color, origin, false, statLabel, statIcon);
       }
     }
 
@@ -2204,6 +2308,14 @@ export class RaceEngine {
     }
 
     if (target.hp <= 0) {
+      if (target.isPlayer) {
+        this.lastFatalHit = {
+          label: statLabel,
+          icon: statIcon,
+          amount: Math.max(1, Math.round(isDot ? Math.max(amount, this.playerDotAccum) : amount)),
+          attackerName: attacker?.name,
+        };
+      }
       this.handleCarDestroyed(attacker, target);
     }
   }
@@ -2394,7 +2506,15 @@ export class RaceEngine {
             this.shakeAmount = Math.max(this.shakeAmount, 11);
           }
           const owner = m.ownerId ? this.cars.find((c) => c.id === m.ownerId) || null : null;
-          this.dealDamage(owner, car, m.damage, '#ff9500', { source: 'mine', originX: m.x, originY: m.y });
+          this.dealDamage(owner, car, m.damage, '#ff9500', {
+            source: 'mine',
+            originX: m.x,
+            originY: m.y,
+            statKey: m.isFlame ? 'mine:boss_flame' : 'mine',
+            statLabel: m.isFlame ? 'Boss 烈焰爆雷' : '赛道地雷',
+            statIcon: '💣',
+            statColor: m.isFlame ? '#ff4500' : '#ff9500',
+          });
           car.vx *= 0.72;
           car.vy *= 0.72;
           break;
@@ -2509,10 +2629,14 @@ export class RaceEngine {
         if (!car.alive || car.id === p.ownerId || car.phaseTimer > 0) continue;
         if (Math.hypot(car.x - p.x, car.y - p.y) < 22 + p.radius) {
           const owner = this.cars.find((c) => c.id === p.ownerId) || null;
+          const pMeta = PROJECTILE_STAT_META[p.kind];
           this.dealDamage(owner, car, p.damage, p.color, {
             source: 'weapon',
             originX: owner ? owner.x : p.x,
             originY: owner ? owner.y : p.y,
+            ...(pMeta
+              ? { statKey: pMeta.key, statLabel: pMeta.label, statIcon: pMeta.icon, statColor: pMeta.color }
+              : {}),
           });
           this.spawnParticles(p.x, p.y, p.z, 8, p.color, 40, 160, 3.2, 0.25);
           if (owner) this.tryArcChain(owner, car, p.damage * 0.6, false);
@@ -2578,6 +2702,10 @@ export class RaceEngine {
               source: 'lightning',
               originX: ls.x,
               originY: ls.y,
+              statKey: ls.ownerId ? 'lightning:boss' : 'lightning',
+              statLabel: ls.ownerId ? 'Boss 轨道雷击' : '电磁雷暴',
+              statIcon: '🌩️',
+              statColor: '#38bdf8',
             });
             car.shockedTimer = Math.max(car.shockedTimer, 1.8);
           }
@@ -2724,6 +2852,15 @@ export class RaceEngine {
       this.run.activeBet = null;
     }
 
+    if (this.playerDotAccum > 0) {
+      const bucket = this.damageStatBuckets.get(this.playerDotStatKey);
+      if (bucket) {
+        bucket.hits += 1;
+        bucket.maxSingleHit = Math.max(bucket.maxSingleHit, this.playerDotAccum);
+      }
+      this.playerDotAccum = 0;
+    }
+
     let hpPenalty = 0;
     let remainingHp = Math.max(0, Math.round(this.player.hp));
     if (!playerWrecked && !qualified) {
@@ -2734,14 +2871,41 @@ export class RaceEngine {
         hpPenalty = Math.round(this.player.maxHp * 0.34);
         remainingHp = Math.max(0, remainingHp - hpPenalty);
       }
+      if (hpPenalty > 0) {
+        const penLabel = this.node.type === 'boss' ? '未击败王牌淘汰' : '未达晋级线惩罚';
+        this.recordPlayerDamageStat('penalty', penLabel, '🚨', '#ff9500', hpPenalty, true);
+        if (remainingHp <= 0 && !this.lastFatalHit) {
+          this.lastFatalHit = { label: penLabel, icon: '🚨', amount: hpPenalty };
+        }
+      }
     }
 
     if (remainingHp > 0 && this.hasChip('nano_swarm')) {
+      const before = remainingHp;
       remainingHp = Math.min(this.player.maxHp, remainingHp + 15);
+      this.totalPlayerHealed += remainingHp - before;
     }
 
     const finalWrecked = playerWrecked || remainingHp <= 0;
     const victory = !finalWrecked && (this.node.type !== 'boss' || qualified);
+
+    const breakdown: DamageStatBucket[] = [...this.damageStatBuckets.values()]
+      .filter((b) => b.totalDamage >= 0.5)
+      .map((b) => ({
+        ...b,
+        totalDamage: Math.max(1, Math.round(b.totalDamage)),
+        hits: Math.max(1, b.hits),
+        maxSingleHit: Math.max(1, Math.round(b.maxSingleHit)),
+      }))
+      .sort((a, b) => b.totalDamage - a.totalDamage);
+
+    const damageStats: RaceDamageStats = {
+      totalDamage: Math.round(this.totalPlayerDamageTaken),
+      totalHealed: Math.round(this.totalPlayerHealed),
+      shieldAbsorbed: Math.round(this.totalPlayerShieldAbsorbed),
+      breakdown,
+      fatalHit: finalWrecked ? this.lastFatalHit : undefined,
+    };
 
     this.run.hp = remainingHp;
     this.run.credits += creditsEarned + this.bountyCredits;
@@ -2772,6 +2936,7 @@ export class RaceEngine {
       startHp: this.startHp,
       hpPenalty,
       remainingHp,
+      damageStats,
       chipChoices,
       partReward,
     };
