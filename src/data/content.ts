@@ -376,7 +376,7 @@ export const CHIPS: ChipDef[] = [
     code: 'RAM-02',
     rarity: 'common',
     archetype: 'ram',
-    desc: '撞击赛道护栏受伤减少 70%，反而回复 18% 氮气并向前弹射加速！',
+    desc: '撞击赛道护栏免疫减速，反而回复 18% 氮气并向前弹射加速！',
     price: 90,
     icon: '⚡',
   },

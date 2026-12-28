@@ -1609,3 +1609,66 @@ html, body {
   box-shadow: 0 0 8px rgba(255, 59, 92, 0.35);
 }
 
+.dmg-stat-pill.revive {
+  background: rgba(250, 204, 21, 0.14);
+  border-color: rgba(250, 204, 21, 0.55);
+  color: #fef08a;
+}
+
+.hud-revive-pill {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 800;
+  padding: 1px 7px;
+  border-radius: 99px;
+  background: rgba(57, 255, 158, 0.18);
+  border: 1px solid rgba(57, 255, 158, 0.78);
+  color: #86efac;
+  box-shadow: 0 0 10px rgba(57, 255, 158, 0.28);
+}
+
+.debrief-alt-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.btn-revive {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.24), rgba(250, 204, 21, 0.18));
+  border: 1px solid rgba(57, 255, 158, 0.72);
+  color: #d1fae5;
+  text-align: left;
+  display: inline-flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 14px;
+}
+
+.btn-revive:hover:not(:disabled) {
+  border-color: #39ff9e;
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.36), rgba(250, 204, 21, 0.26));
+  box-shadow: 0 0 18px rgba(57, 255, 158, 0.28);
+}
+
+.btn-revive:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.btn-revive-title {
+  font-size: 0.86rem;
+  font-weight: 900;
+  color: #6ee7b7;
+}
+
+.btn-revive-sub {
+  font-size: 0.73rem;
+  font-weight: 600;
+  color: #cbd5e1;
+}
+
+

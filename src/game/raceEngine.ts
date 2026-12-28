@@ -12,6 +12,7 @@ import {
   DamageLogEntry,
   DamageSourceKind,
   DamageStatBucket,
+  ExplosionBlast,
   FirePatch,
   FloatingText,
   LightningStrike,
@@ -174,11 +175,14 @@ export class RaceEngine {
   public playerLastHitLabel = '';
   public damageIndicators: DamageDirectionIndicator[] = [];
   public damageFeed: DamageLogEntry[] = [];
+  public explosions: ExplosionBlast[] = [];
+  public revivesUsed = 0;
 
   private nextProjId = 1;
   private nextMineId = 500;
   private nextDamageLogId = 1;
   private playerHitSfxCooldown = 0;
+  private playerRamDmgCooldown = 0;
   private lowHpBeepTimer = 0.8;
   private playerDotAccum = 0;
   private playerDotFlushTimer = 0;
@@ -215,10 +219,28 @@ export class RaceEngine {
       run.pendingExtraMutator = false;
     }
 
-    this.track = generateTrack(node.seed, this.activeMutators, node.type === 'boss', node.biome);
+    this.track = generateTrack(
+      node.seed,
+      this.activeMutators,
+      node.type === 'boss',
+      node.biome,
+      node.layer,
+    );
     this.spawnCars();
     this.startHp = Math.round(this.player.hp);
     this.playerTrailHp = this.player.hp;
+  }
+
+  public spawnExplosionBlast(
+    x: number,
+    y: number,
+    z: number,
+    maxRadius: number,
+    color = '#ff5500',
+    life = 0.48,
+  ) {
+    this.explosions.push({ x, y, z, maxRadius, color, life, maxLife: life });
+    if (this.explosions.length > 10) this.explosions.shift();
   }
 
   public hasChip(id: string): boolean {
@@ -515,8 +537,8 @@ export class RaceEngine {
           fireRateBuffTimer: 0,
           spinoutTimer: 0,
           weaponKind: wKind,
-          weaponDmg: (eliteUnit ? 9.5 : 6.8) * layerScale * heatScale,
-          weaponRate: (eliteUnit ? 1.45 : 1.05) * (overclockGlobal ? 1.25 : 1),
+          weaponDmg: (eliteUnit ? 7.8 : 5.2) * layerScale * heatScale,
+          weaponRate: (eliteUnit ? 1.35 : 0.95) * (overclockGlobal ? 1.25 : 1),
           weaponRange: eliteUnit ? 315 : 265,
           weaponCooldown: 1.2 + Math.random() * 0.8,
           weaponActiveTimer: 0,
@@ -1526,12 +1548,18 @@ export class RaceEngine {
       car.x -= proj.point.nx * sign * excess;
       car.y -= proj.point.ny * sign * excess;
 
-      // Project velocity smoothly along forward tangent + slight inward rebound
+      // Project velocity along forward tangent + slight inward rebound
       const vOut = car.vx * proj.point.nx * sign + car.vy * proj.point.ny * sign;
       const vTan = car.vx * proj.point.tx + car.vy * proj.point.ty;
       if (vOut > 0) {
-        const preservedFwd = Math.max(vTan * 0.9, Math.min(car.speed * 0.86, car.topSpeed));
-        const rebound = -Math.min(70, vOut * 0.32);
+        const hasSlingshot = car.isPlayer && this.hasChip('wall_slingshot');
+        // Wall scraping no longer damages hull HP — primary penalty is speed loss & rhythm break!
+        const impactRatio = Math.min(1, Math.max(0, (vOut - 35) / 260));
+        const slowMult = hasSlingshot ? 0.92 : 0.84 - impactRatio * 0.26;
+        const preservedFwd = hasSlingshot
+          ? Math.max(vTan * 0.92, Math.min(car.speed * 0.9, car.topSpeed))
+          : Math.max(80, vTan * slowMult);
+        const rebound = -Math.min(72, vOut * 0.34);
         car.vx = proj.point.tx * preservedFwd + proj.point.nx * sign * rebound;
         car.vy = proj.point.ty * preservedFwd + proj.point.ny * sign * rebound;
 
@@ -1542,21 +1570,21 @@ export class RaceEngine {
         car.angle = wrapAngle(roadAngle + clampedRel);
 
         if (vOut > 85 && !this.wallHitCooldown.has(car.id)) {
-          this.wallHitCooldown.set(car.id, 0.45);
+          this.wallHitCooldown.set(car.id, 0.5);
           this.spawnParticles(car.x, car.y, car.z + 6, 12, '#ffaa00', 70, 230, 3.5, 0.35);
           if (car.isPlayer) {
             sound.playImpact(vOut > 200);
-            this.shakeAmount = Math.max(this.shakeAmount, Math.min(10, vOut * 0.03));
-            if (this.hasChip('wall_slingshot')) {
-              const rawWallDmg = (vOut - 75) * 0.036 * 0.3;
-              if (rawWallDmg >= 1) this.dealDamage(null, car, rawWallDmg, '#ff9500', { source: 'wall' });
+            this.shakeAmount = Math.max(this.shakeAmount, Math.min(8, vOut * 0.025));
+            if (hasSlingshot) {
               car.nitro = Math.min(car.nitroCap, car.nitro + 18);
               car.vx += proj.point.tx * 175;
               car.vy += proj.point.ty * 175;
               this.addFloatingText(car.x, car.y, car.z, '弹射加速! +N2O', '#ffe64d', 1.0);
             } else {
-              const rawWallDmg = Math.min(14, (vOut - 75) * 0.032);
-              this.dealDamage(null, car, rawWallDmg, '#ff5232', { source: 'wall' });
+              if (vOut > 135) {
+                car.driftCharge *= 0.45;
+                this.addFloatingText(car.x, car.y, car.z + 8, '撞墙减速', '#ffaa00', 0.9);
+              }
             }
           }
         }
@@ -1608,14 +1636,13 @@ export class RaceEngine {
 
   private updateCarWeapon(car: CarEntity, dt: number) {
     // Track nearest living target inside forward ±70° combat cone (or close side-by-side <130)
+    // Rivals also engage each other instead of 4v1 tunnel-visioning the player!
     const fx = Math.cos(car.angle);
     const fy = Math.sin(car.angle);
     let bestTarget: CarEntity | null = null;
     let bestDist = car.weaponRange;
     for (const other of this.cars) {
       if (other.id === car.id || !other.alive || other.phaseTimer > 0) continue;
-      // Rivals focus their firepower on the player rather than eliminating each other off-screen
-      if (!car.isPlayer && !other.isPlayer) continue;
       const dx = other.x - car.x;
       const dy = other.y - car.y;
       const d = Math.hypot(dx, dy);
@@ -1643,6 +1670,10 @@ export class RaceEngine {
     const rateMult =
       (car.fireRateBuffTimer > 0 ? 1.38 : 1) * (car.overclockTimer > 0 ? 1.25 : 1);
     car.weaponCooldown = 1 / Math.max(0.25, car.weaponRate * rateMult);
+    if (!car.isPlayer && car.weaponKind === 'swarm_missile') {
+      // Prevent rival homing-missile spam
+      car.weaponCooldown *= 1.9;
+    }
 
     const dmg = this.computeAttackDamage(car, bestTarget, car.weaponDmg);
     const col = car.isPlayer ? car.color : car.accent;
@@ -1699,11 +1730,11 @@ export class RaceEngine {
       });
       this.tryArcChain(car, bestTarget, dmg * 0.65, true);
     } else if (car.weaponKind === 'swarm_missile') {
-      this.fireHomingSalvo(car, 2, dmg, col);
+      this.fireHomingSalvo(car, car.isPlayer ? 2 : 1, dmg, col, bestTarget);
     } else if (car.weaponKind === 'plasma_scatter') {
-      const pellets = 5;
+      const pellets = car.isPlayer || car.isBoss ? 5 : 3;
       for (let i = 0; i < pellets; i++) {
-        const spread = (i - (pellets - 1) / 2) * 0.13;
+        const spread = (i - (pellets - 1) / 2) * 0.14;
         const a = aimAngle + spread;
         this.projectiles.push({
           id: this.nextProjId++,
@@ -1761,21 +1792,44 @@ export class RaceEngine {
     }
   }
 
-  private fireHomingSalvo(car: CarEntity, count: number, dmg: number, color: string) {
-    let target: CarEntity | null = null;
-    let bestD = 580;
-    for (const o of this.cars) {
-      if (o.id === car.id || !o.alive || o.phaseTimer > 0) continue;
-      const d = Math.hypot(o.x - car.x, o.y - car.y);
-      if (d < bestD) {
-        bestD = d;
-        target = o;
+  private fireHomingSalvo(
+    car: CarEntity,
+    count: number,
+    dmg: number,
+    color: string,
+    preferredTarget?: CarEntity,
+  ) {
+    let target: CarEntity | null = preferredTarget && preferredTarget.alive ? preferredTarget : null;
+    if (!target) {
+      const fx = Math.cos(car.angle);
+      const fy = Math.sin(car.angle);
+      let bestD = car.isPlayer ? 580 : 420;
+      for (const o of this.cars) {
+        if (o.id === car.id || !o.alive || o.phaseTimer > 0) continue;
+        const dx = o.x - car.x;
+        const dy = o.y - car.y;
+        const d = Math.hypot(dx, dy);
+        if (d < bestD && d > 1) {
+          if (!car.isPlayer) {
+            const fwdDot = (dx * fx + dy * fy) / d;
+            if (fwdDot < 0.1 && d > 160) continue;
+          }
+          bestD = d;
+          target = o;
+        }
       }
     }
     if (!target) return;
+
+    const isPlayerShot = car.isPlayer;
+    const initSpeed = isPlayerShot ? 440 : 385;
+    const life = isPlayerShot ? 1.65 : 1.25;
+    const turnRate = isPlayerShot ? 6.2 : 2.35;
+    const accelRate = isPlayerShot ? 180 : 55;
+
     for (let i = 0; i < count; i++) {
-      const side = i % 2 === 0 ? -1 : 1;
-      const launchAngle = car.angle + side * 0.65;
+      const side = count === 1 ? 0 : i % 2 === 0 ? -1 : 1;
+      const launchAngle = car.angle + side * 0.58;
       this.projectiles.push({
         id: this.nextProjId++,
         ownerId: car.id,
@@ -1783,17 +1837,19 @@ export class RaceEngine {
         x: car.x + Math.cos(launchAngle) * 16,
         y: car.y + Math.sin(launchAngle) * 16,
         z: car.z + 14,
-        vx: Math.cos(launchAngle) * 440 + car.vx * 0.3,
-        vy: Math.sin(launchAngle) * 440 + car.vy * 0.3,
-        vz: 75,
+        vx: Math.cos(launchAngle) * initSpeed + car.vx * 0.28,
+        vy: Math.sin(launchAngle) * initSpeed + car.vy * 0.28,
+        vz: 68,
         angle: launchAngle,
         damage: dmg,
-        life: 1.65,
-        maxLife: 1.65,
+        life,
+        maxLife: life,
         color,
         homing: true,
         targetId: target.id,
         radius: 6.5,
+        turnRate,
+        accelRate,
       });
     }
   }
@@ -1902,32 +1958,35 @@ export class RaceEngine {
 
               const aFwd = a.vx * nx + a.vy * ny;
               const bFwd = -(b.vx * nx + b.vy * ny);
-              const launchGrace = this.raceTime < 2.5 ? 0.35 : 1.0;
+              const launchGrace = this.raceTime < 4.0 ? 0.35 : 1.0;
               const baseRam = Math.min(48, (impactSpeed - 38) * 0.14) * launchGrace;
 
-              const aShieldBoost = a.shieldTimer > 0 ? 2.0 : 1.0;
-              const bShieldBoost = b.shieldTimer > 0 ? 2.0 : 1.0;
+              // Only the player's active skill shield grants 2x ram power (AI emergency shield is defensive only!)
+              const aShieldBoost = a.isPlayer && a.shieldTimer > 0 ? 2.0 : 1.0;
+              const bShieldBoost = b.isPlayer && b.shieldTimer > 0 ? 2.0 : 1.0;
               const aPassive = a.isPlayer && this.run.chassisId === 'anvil_breaker' ? 1.4 : 1.0;
 
-              const dmgToB = this.computeAttackDamage(
+              let dmgToB = this.computeAttackDamage(
                 a,
                 b,
                 baseRam * a.ramPower * aShieldBoost * aPassive * (aFwd > bFwd ? 1.25 : 0.75),
               );
-              const dmgToA = this.computeAttackDamage(
+              let dmgToA = this.computeAttackDamage(
                 b,
                 a,
                 baseRam * b.ramPower * bShieldBoost * (bFwd > aFwd ? 1.15 : 0.55),
               );
 
-              if (dmgToB >= 3) {
+              // Soften incoming ram damage to player and enforce cooldown against multi-frame pack rubs
+              if (b.isPlayer) dmgToB = Math.min(14, dmgToB * 0.55);
+              if (a.isPlayer) dmgToA = Math.min(14, dmgToA * 0.55);
+
+              if (dmgToB >= 3 && (!b.isPlayer || this.playerRamDmgCooldown <= 0)) {
+                if (b.isPlayer) this.playerRamDmgCooldown = 0.75;
                 this.dealDamage(a, b, dmgToB, '#ff9500', {
                   source: 'ram',
                   originX: a.x,
                   originY: a.y,
-                  ...(a.shieldTimer > 0
-                    ? { statKey: 'ram_shielded', statLabel: '撞击护盾敌车 (×2)', statIcon: '🛡️', statColor: '#ff5232' }
-                    : {}),
                 });
                 if (a.isPlayer) {
                   let vampRatio = this.run.chassisId === 'anvil_breaker' ? 0.12 : 0;
@@ -1945,20 +2004,18 @@ export class RaceEngine {
                   }
                 }
               }
-              if (dmgToA >= 3) {
+              if (dmgToA >= 3 && (!a.isPlayer || this.playerRamDmgCooldown <= 0)) {
+                if (a.isPlayer) this.playerRamDmgCooldown = 0.75;
                 this.dealDamage(b, a, dmgToA, '#ff5232', {
                   source: 'ram',
                   originX: b.x,
                   originY: b.y,
-                  ...(b.shieldTimer > 0
-                    ? { statKey: 'ram_shielded', statLabel: '撞击护盾敌车 (×2)', statIcon: '🛡️', statColor: '#ff5232' }
-                    : {}),
                 });
               }
 
               if (a.isPlayer || b.isPlayer) {
                 sound.playImpact(impactSpeed > 160);
-                this.shakeAmount = Math.max(this.shakeAmount, Math.min(14, impactSpeed * 0.05));
+                this.shakeAmount = Math.max(this.shakeAmount, Math.min(12, impactSpeed * 0.045));
                 if (impactSpeed > 180) this.hitstopTimer = 0.032;
               }
             }
@@ -2004,6 +2061,9 @@ export class RaceEngine {
     }
     if (this.playerHitSfxCooldown > 0) {
       this.playerHitSfxCooldown = Math.max(0, this.playerHitSfxCooldown - dt);
+    }
+    if (this.playerRamDmgCooldown > 0) {
+      this.playerRamDmgCooldown = Math.max(0, this.playerRamDmgCooldown - dt);
     }
     if (this.playerLastHitTimer > 0) {
       this.playerLastHitTimer = Math.max(0, this.playerLastHitTimer - dt);
@@ -2321,10 +2381,62 @@ export class RaceEngine {
   }
 
   private handleCarDestroyed(attacker: CarEntity | null, victim: CarEntity) {
+    // Player Emergency Revive Core intercepts fatal blow!
+    if (victim.isPlayer && this.run.revives > 0) {
+      this.run.revives--;
+      this.revivesUsed++;
+      this.lastFatalHit = undefined;
+
+      const reviveHp = Math.max(1, Math.round(victim.maxHp * 0.6));
+      victim.alive = true;
+      victim.hp = reviveHp;
+      victim.shield = 45;
+      victim.shieldTimer = 3.5;
+      victim.phaseTimer = 3.0;
+      victim.shockedTimer = 0;
+      victim.spinoutTimer = 0;
+      victim.nitro = Math.min(victim.nitroCap, victim.nitro + 45);
+
+      // Clear nearby incoming enemy projectiles & push nearby rivals away
+      for (let i = this.projectiles.length - 1; i >= 0; i--) {
+        const pr = this.projectiles[i];
+        if (pr.ownerId !== victim.id && Math.hypot(pr.x - victim.x, pr.y - victim.y) < 280) {
+          this.projectiles.splice(i, 1);
+        }
+      }
+      for (const o of this.cars) {
+        if (o.id === victim.id || !o.alive) continue;
+        const dx = o.x - victim.x;
+        const dy = o.y - victim.y;
+        const d = Math.hypot(dx, dy);
+        if (d < 220 && d > 1) {
+          o.vx += (dx / d) * 320;
+          o.vy += (dy / d) * 320;
+          o.shockedTimer = Math.max(o.shockedTimer, 1.5);
+        }
+      }
+
+      sound.playSkill();
+      sound.playShieldUp();
+      this.timeScale = 0.35;
+      this.slowMoTimer = 0.24;
+      this.shakeAmount = 14;
+      this.spawnExplosionBlast(victim.x, victim.y, victim.z, 58, '#39ff9e', 0.48);
+      this.spawnShockwave(victim.x, victim.y, victim.z, 195, '#39ff9e', 0.52);
+      this.spawnShockwave(victim.x, victim.y, victim.z, 140, '#ffe64d', 0.4);
+      this.spawnParticles(victim.x, victim.y, victim.z + 12, 40, '#39ff9e', 80, 360, 5.5, 0.7);
+      this.spawnParticles(victim.x, victim.y, victim.z + 12, 24, '#ffe64d', 60, 300, 4.5, 0.55);
+      this.recordPlayerHeal(reviveHp, '应急复活核心');
+      this.addFloatingText(victim.x, victim.y, victim.z + 20, `🔋 复活! +${reviveHp} HP`, '#39ff9e', 1.45);
+      this.showBanner('🔋 应急复活核心启动 // REVIVED! (+60% HP · 3s 无敌)', '#39ff9e', 2.4);
+      return;
+    }
+
     victim.alive = false;
     victim.hp = 0;
     sound.playExplosion();
     this.shakeAmount = 18;
+    this.spawnExplosionBlast(victim.x, victim.y, victim.z, 64, '#ff4500', 0.56);
     this.spawnParticles(victim.x, victim.y, victim.z + 10, 46, victim.color, 60, 420, 6, 0.75);
     this.spawnParticles(victim.x, victim.y, victim.z + 10, 24, '#ffe64d', 40, 290, 4.5, 0.55);
     this.spawnShockwave(victim.x, victim.y, victim.z, 155, '#ff3b5c', 0.5);
@@ -2486,6 +2598,40 @@ export class RaceEngine {
       }
     }
 
+    // Random Trackside Green-Cross Repair Orbs
+    for (const rp of this.track.repairPods) {
+      if (!rp.alive) {
+        rp.respawnTimer -= dt;
+        if (rp.respawnTimer <= 0) rp.alive = true;
+        continue;
+      }
+      if (
+        this.player.alive &&
+        Math.abs(this.player.z - rp.z) < 48 &&
+        Math.hypot(this.player.x - rp.x, this.player.y - rp.y) < 48
+      ) {
+        rp.alive = false;
+        rp.respawnTimer = 20;
+        if (this.player.hp < this.player.maxHp - 0.5) {
+          const healAmt = Math.max(18, Math.round(this.player.maxHp * 0.16));
+          const before = this.player.hp;
+          this.player.hp = Math.min(this.player.maxHp, this.player.hp + healAmt);
+          const actual = Math.max(1, Math.round(this.player.hp - before));
+          this.recordPlayerHeal(actual, '绿色维修球');
+          this.spawnShockwave(rp.x, rp.y, rp.z, 76, '#39ff9e', 0.36);
+          this.spawnParticles(rp.x, rp.y, rp.z + 10, 20, '#39ff9e', 60, 210, 4.2, 0.45);
+          this.addFloatingText(this.player.x, this.player.y, this.player.z + 18, `+${actual} HP ✚`, '#39ff9e', 1.25);
+          sound.playBoost(1.35);
+        } else {
+          this.player.nitro = Math.min(this.player.nitroCap, this.player.nitro + 25);
+          this.spawnShockwave(rp.x, rp.y, rp.z, 64, '#00f5ff', 0.3);
+          this.spawnParticles(rp.x, rp.y, rp.z + 10, 14, '#39ff9e', 50, 170, 3.6, 0.35);
+          this.addFloatingText(this.player.x, this.player.y, this.player.z + 18, '满血转化 +25 N2O', '#00f5ff', 1.1);
+          sound.playCoin();
+        }
+      }
+    }
+
     // Mines (jumpable when high airborne!)
     for (const m of this.track.mines) {
       if (!m.alive) {
@@ -2499,21 +2645,28 @@ export class RaceEngine {
         if (Math.hypot(car.x - m.x, car.y - m.y) < m.radius + 17) {
           m.alive = false;
           m.respawnTimer = 14;
-          this.spawnParticles(m.x, m.y, m.z + 6, 24, m.isFlame ? '#ff4500' : '#ff9500', 60, 280, 4.5, 0.5);
-          this.spawnShockwave(m.x, m.y, m.z, 90, '#ff9500', 0.35);
-          if (car.isPlayer) {
+          this.spawnExplosionBlast(m.x, m.y, m.z, 54, m.isFlame ? '#ff3300' : '#ff5500', 0.48);
+          this.spawnShockwave(m.x, m.y, m.z, 78, '#fff099', 0.28);
+          this.spawnShockwave(m.x, m.y, m.z, 142, '#ff3b14', 0.46);
+          this.spawnParticles(m.x, m.y, m.z + 10, 22, '#fff099', 80, 340, 5.2, 0.42);
+          this.spawnParticles(m.x, m.y, m.z + 8, 34, m.isFlame ? '#ff3300' : '#ff5500', 70, 310, 5.6, 0.62);
+          this.spawnParticles(m.x, m.y, m.z + 12, 16, '#2a1816', 35, 165, 7.2, 0.72);
+          if (car.isPlayer || Math.hypot(m.x - this.player.x, m.y - this.player.y) < 480) {
             sound.playExplosion();
-            this.shakeAmount = Math.max(this.shakeAmount, 11);
+          }
+          if (car.isPlayer) {
+            this.shakeAmount = Math.max(this.shakeAmount, 15);
+            this.addFloatingText(car.x, car.y, car.z + 22, '💥 地雷爆破!', '#ff4500', 1.25);
           }
           const owner = m.ownerId ? this.cars.find((c) => c.id === m.ownerId) || null : null;
-          this.dealDamage(owner, car, m.damage, '#ff9500', {
+          this.dealDamage(owner, car, m.damage, '#ff4500', {
             source: 'mine',
             originX: m.x,
             originY: m.y,
             statKey: m.isFlame ? 'mine:boss_flame' : 'mine',
             statLabel: m.isFlame ? 'Boss 烈焰爆雷' : '赛道地雷',
             statIcon: '💣',
-            statColor: m.isFlame ? '#ff4500' : '#ff9500',
+            statColor: m.isFlame ? '#ff3300' : '#ff5500',
           });
           car.vx *= 0.72;
           car.vy *= 0.72;
@@ -2589,11 +2742,13 @@ export class RaceEngine {
           const desired = Math.atan2(tgt.y - p.y, tgt.x - p.x);
           const curA = Math.atan2(p.vy, p.vx);
           const diff = wrapAngle(desired - curA);
-          const turn = Math.max(-6.2 * dt, Math.min(6.2 * dt, diff));
+          const tr = p.turnRate ?? 6.2;
+          const ar = p.accelRate ?? 180;
+          const turn = Math.max(-tr * dt, Math.min(tr * dt, diff));
           const spd = Math.hypot(p.vx, p.vy);
           const newA = curA + turn;
-          p.vx = Math.cos(newA) * (spd + 180 * dt);
-          p.vy = Math.sin(newA) * (spd + 180 * dt);
+          p.vx = Math.cos(newA) * (spd + ar * dt);
+          p.vy = Math.sin(newA) * (spd + ar * dt);
           p.angle = newA;
           p.vz += ((tgt.z + 10 - p.z) * 5.5 - p.vz) * Math.min(1, dt * 8);
         }
@@ -2759,6 +2914,11 @@ export class RaceEngine {
       if (this.arcBeams[i].life <= 0) this.arcBeams.splice(i, 1);
     }
 
+    for (let i = this.explosions.length - 1; i >= 0; i--) {
+      this.explosions[i].life -= dt;
+      if (this.explosions[i].life <= 0) this.explosions.splice(i, 1);
+    }
+
     for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
       const ft = this.floatingTexts[i];
       ft.life -= dt;
@@ -2880,6 +3040,14 @@ export class RaceEngine {
       }
     }
 
+    if (!playerWrecked && !qualified && this.node.type !== 'boss' && remainingHp <= 0 && this.run.revives > 0) {
+      this.run.revives = Math.max(0, this.run.revives - 1);
+      this.revivesUsed += 1;
+      remainingHp = Math.max(1, Math.round(this.player.maxHp * 0.5));
+      this.totalPlayerHealed += remainingHp;
+      this.lastFatalHit = undefined;
+    }
+
     if (remainingHp > 0 && this.hasChip('nano_swarm')) {
       const before = remainingHp;
       remainingHp = Math.min(this.player.maxHp, remainingHp + 15);
@@ -2936,6 +3104,7 @@ export class RaceEngine {
       startHp: this.startHp,
       hpPenalty,
       remainingHp,
+      revivesUsed: this.revivesUsed,
       damageStats,
       chipChoices,
       partReward,

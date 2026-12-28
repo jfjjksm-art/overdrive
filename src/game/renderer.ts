@@ -84,6 +84,7 @@ export class RaceRenderer {
   private mineMeshes = new Map<number, THREE.Group>();
   private coinMeshes = new Map<number, THREE.Mesh>();
   private weaponPodMeshes = new Map<number, THREE.Group>();
+  private repairPodMeshes = new Map<number, THREE.Group>();
   private laserVisuals: LaserVisual[] = [];
   private activeTrackRef: TrackData | null = null;
 
@@ -98,7 +99,8 @@ export class RaceRenderer {
   private beamPool: THREE.Line[] = [];
   private firePool: THREE.Mesh[] = [];
   private strikePool: THREE.Group[] = [];
-  private pickupPool: THREE.Mesh[] = [];
+  private pickupPool: THREE.Group[] = [];
+  private explosionPool: THREE.Group[] = [];
 
   // Shared geometries & animated textures
   private boostTex: THREE.CanvasTexture;
@@ -434,14 +436,88 @@ export class RaceRenderer {
     }
 
     for (let i = 0; i < 12; i++) {
-      const m = new THREE.Mesh(
-        new THREE.OctahedronGeometry(11, 0),
-        new THREE.MeshBasicMaterial({ color: new THREE.Color(0x39ff9e).multiplyScalar(1.6) }),
-      );
+      const m = this.createRepairCrossMesh();
       m.visible = false;
       this.raceScene.add(m);
       this.pickupPool.push(m);
     }
+
+    // 3D Expanding Fireball Explosion Pool (for dramatic mine & car detonations)
+    for (let i = 0; i < 10; i++) {
+      const g = new THREE.Group();
+      const core = new THREE.Mesh(
+        this.sphereGeo,
+        new THREE.MeshBasicMaterial({
+          color: new THREE.Color(0xfff5c0).multiplyScalar(2.4),
+          transparent: true,
+          opacity: 0.95,
+          depthWrite: false,
+        }),
+      );
+      const fire = new THREE.Mesh(
+        this.sphereGeo,
+        new THREE.MeshBasicMaterial({
+          color: new THREE.Color(0xff4a14).multiplyScalar(1.9),
+          transparent: true,
+          opacity: 0.85,
+          depthWrite: false,
+        }),
+      );
+      const smoke = new THREE.Mesh(
+        this.sphereGeo,
+        new THREE.MeshBasicMaterial({
+          color: 0x261412,
+          transparent: true,
+          opacity: 0.6,
+          depthWrite: false,
+        }),
+      );
+      g.add(core, fire, smoke);
+      g.visible = false;
+      this.raceScene.add(g);
+      this.explosionPool.push(g);
+    }
+  }
+
+  private createRepairCrossMesh(): THREE.Group {
+    const g = new THREE.Group();
+    const crossMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      emissive: 0x2dff8a,
+      emissiveIntensity: 1.45,
+      metalness: 0.15,
+      roughness: 0.18,
+    });
+    const crossGroup = new THREE.Group();
+    const hBar = new THREE.Mesh(new THREE.BoxGeometry(15.5, 4.8, 4.8), crossMat);
+    const vBar = new THREE.Mesh(new THREE.BoxGeometry(4.8, 15.5, 4.8), crossMat);
+    crossGroup.add(hBar, vBar);
+
+    const orb = new THREE.Mesh(
+      new THREE.SphereGeometry(12.2, 16, 12),
+      new THREE.MeshBasicMaterial({
+        color: 0x22ff88,
+        transparent: true,
+        opacity: 0.3,
+        depthWrite: false,
+      }),
+    );
+
+    const ring = new THREE.Mesh(
+      this.ringGeo,
+      new THREE.MeshBasicMaterial({
+        color: new THREE.Color(0x22ff88).multiplyScalar(1.4),
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.72,
+        depthWrite: false,
+      }),
+    );
+    ring.scale.setScalar(18);
+    ring.position.y = -12.6;
+
+    g.add(crossGroup, orb, ring);
+    return g;
   }
 
   private clearRaceSceneObjects() {
@@ -491,6 +567,7 @@ export class RaceRenderer {
     this.mineMeshes.clear();
     this.coinMeshes.clear();
     this.weaponPodMeshes.clear();
+    this.repairPodMeshes.clear();
     this.laserVisuals = [];
     this.camInitialized = false;
   }
@@ -988,6 +1065,14 @@ export class RaceRenderer {
       pg.add(core, cage, ring);
       group.add(pg);
       this.weaponPodMeshes.set(pod.id, pg);
+    }
+
+    // 9C. Glowing Green-Cross Medical Repair Orbs along the track
+    for (const rp of track.repairPods) {
+      const rg = this.createRepairCrossMesh();
+      rg.position.set(rp.x, rp.z, rp.y);
+      group.add(rg);
+      this.repairPodMeshes.set(rp.id, rg);
     }
 
     // 10. 3D Laser Gates
@@ -1742,36 +1827,87 @@ export class RaceRenderer {
       let mesh = this.mineMeshes.get(m.id);
       if (!mesh) {
         mesh = new THREE.Group();
-        const core = new THREE.Mesh(
-          new THREE.OctahedronGeometry(m.radius * 0.65, 0),
+
+        // Heavy dark-steel grounded mine body (unmistakably distinct from floating collectible prisms!)
+        const body = new THREE.Mesh(
+          new THREE.CylinderGeometry(m.radius * 0.62, m.radius * 0.82, 7.2, 14),
           new THREE.MeshStandardMaterial({
-            color: 0x201830,
-            emissive: m.isFlame ? 0xff4500 : 0xff9500,
-            emissiveIntensity: 1.4,
+            color: 0x161922,
+            metalness: 0.72,
+            roughness: 0.34,
           }),
         );
-        core.position.y = 10;
-        const ring = new THREE.Mesh(
-          this.ringGeo,
+        body.position.y = 3.8;
+        body.castShadow = true;
+
+        // 8 outward crimson-tipped danger spikes around mine rim
+        const spikeMat = new THREE.MeshStandardMaterial({
+          color: 0x261218,
+          emissive: m.isFlame ? 0xff3b00 : 0xff173b,
+          emissiveIntensity: 1.5,
+          metalness: 0.5,
+          roughness: 0.3,
+        });
+        const spikeGeo = new THREE.ConeGeometry(2.4, 7.8, 6);
+        const spikesGroup = new THREE.Group();
+        spikesGroup.position.y = 4.6;
+        for (let k = 0; k < 8; k++) {
+          const ang = (k / 8) * Math.PI * 2;
+          const sp = new THREE.Mesh(spikeGeo, spikeMat);
+          const rDist = m.radius * 0.76;
+          sp.position.set(Math.cos(ang) * rDist, 0.8, Math.sin(ang) * rDist);
+          sp.rotation.z = -Math.PI * 0.42;
+          sp.rotation.y = -ang;
+          spikesGroup.add(sp);
+        }
+
+        // Top blinking high-intensity crimson LED detonator dome
+        const beaconMat = new THREE.MeshBasicMaterial({
+          color: new THREE.Color(m.isFlame ? 0xff3300 : 0xff1438).multiplyScalar(2.2),
+        });
+        const beacon = new THREE.Mesh(new THREE.SphereGeometry(5.0, 12, 8), beaconMat);
+        beacon.position.y = 8.4;
+
+        // Ground crimson danger disc filling trigger radius
+        const dangerFill = new THREE.Mesh(
+          this.fireGeo,
           new THREE.MeshBasicMaterial({
-            color: new THREE.Color(m.isFlame ? 0xff4500 : 0xff9500).multiplyScalar(1.5),
-            side: THREE.DoubleSide,
+            color: m.isFlame ? 0xff2a00 : 0xff1136,
             transparent: true,
-            opacity: 0.6,
+            opacity: 0.24,
             depthWrite: false,
           }),
         );
-        ring.scale.setScalar(m.radius + 3);
-        ring.position.y = 1.4;
-        mesh.add(core, ring);
+        dangerFill.scale.setScalar(m.radius + 5);
+        dangerFill.position.y = 1.0;
+
+        // Pulsing neon red outer hazard perimeter ring
+        const ring = new THREE.Mesh(
+          this.ringGeo,
+          new THREE.MeshBasicMaterial({
+            color: new THREE.Color(m.isFlame ? 0xff3300 : 0xff1a40).multiplyScalar(1.8),
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: 0.88,
+            depthWrite: false,
+          }),
+        );
+        ring.scale.setScalar(m.radius + 6);
+        ring.position.y = 1.45;
+
+        mesh.add(body, spikesGroup, beacon, dangerFill, ring);
         mesh.position.set(m.x, m.z, m.y);
         this.trackGroup.add(mesh);
         this.mineMeshes.set(m.id, mesh);
       }
       mesh.visible = m.alive;
       if (m.alive) {
-        mesh.children[0].rotation.y = engine.raceTime * 3.2 + m.id;
-        mesh.children[0].position.y = 10 + Math.sin(engine.raceTime * 5 + m.id) * 2.5;
+        const pulse = 0.5 + 0.5 * Math.sin(engine.raceTime * 11 + m.id * 1.7);
+        const beacon = mesh.children[2] as THREE.Mesh;
+        beacon.scale.setScalar(0.85 + pulse * 0.42);
+        const ring = mesh.children[4] as THREE.Mesh;
+        ring.scale.setScalar(m.radius + 4.5 + pulse * 4.5);
+        (ring.material as THREE.MeshBasicMaterial).opacity = 0.55 + pulse * 0.4;
       }
     }
   }
@@ -1885,6 +2021,23 @@ export class RaceRenderer {
         cage.rotation.y = -engine.raceTime * 1.9 + pod.id;
         cage.rotation.z = engine.raceTime * 1.1;
         ring.scale.setScalar(17 + Math.sin(engine.raceTime * 6 + pod.id) * 2.2);
+      }
+    }
+
+    // Animate Green-Cross Medical Repair Orbs
+    for (const rp of engine.track.repairPods) {
+      const rg = this.repairPodMeshes.get(rp.id);
+      if (!rg) continue;
+      rg.visible = rp.alive;
+      if (rp.alive) {
+        const hover = Math.sin(engine.raceTime * 3.8 + rp.id * 1.3) * 3.0;
+        const cross = rg.children[0];
+        const orb = rg.children[1];
+        const ring = rg.children[2];
+        cross.position.y = hover;
+        cross.rotation.y = engine.raceTime * 2.6 + rp.id;
+        orb.position.y = hover;
+        ring.scale.setScalar(18 + Math.sin(engine.raceTime * 5 + rp.id) * 2.4);
       }
     }
 
@@ -2175,8 +2328,47 @@ export class RaceRenderer {
         continue;
       }
       pm.visible = true;
-      pm.position.set(orb.x, orb.z + 14 + Math.sin(engine.raceTime * 6) * 4, orb.y);
-      pm.rotation.y = engine.raceTime * 3;
+      const hover = Math.sin(engine.raceTime * 5 + i) * 3.2;
+      pm.position.set(orb.x, orb.z + 14, orb.y);
+      pm.children[0].position.y = hover;
+      pm.children[0].rotation.y = engine.raceTime * 3.0;
+      pm.children[1].position.y = hover;
+    }
+
+    // 3D Expanding Fireball & Smoke Explosion Blasts
+    for (let i = 0; i < this.explosionPool.length; i++) {
+      const eg = this.explosionPool[i];
+      const ex = engine.explosions[i];
+      if (!ex) {
+        eg.visible = false;
+        continue;
+      }
+      eg.visible = true;
+      const t = 1 - Math.max(0, ex.life / ex.maxLife); // 0 -> 1
+      const easeOut = 1 - Math.pow(1 - t, 3);
+      const coreMesh = eg.children[0] as THREE.Mesh;
+      const fireMesh = eg.children[1] as THREE.Mesh;
+      const smokeMesh = eg.children[2] as THREE.Mesh;
+
+      eg.position.set(ex.x, ex.z + 10 + t * 18, ex.y);
+
+      // Blinding white-yellow flash core spikes immediately then collapses
+      const coreScale = Math.max(0.01, ex.maxRadius * 0.62 * Math.sin(Math.min(1, t * 2.2) * Math.PI));
+      coreMesh.scale.setScalar(coreScale);
+      (coreMesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, 1 - t * 2.1);
+
+      // Fiery orange-red blast fireball expands rapidly and fades
+      const fireScale = Math.max(0.01, ex.maxRadius * (0.28 + easeOut * 0.85));
+      fireMesh.scale.set(fireScale, fireScale * 0.85, fireScale);
+      const fireMat = fireMesh.material as THREE.MeshBasicMaterial;
+      fireMat.color.set(ex.color).multiplyScalar(1.7);
+      fireMat.opacity = Math.max(0, (1 - t) * 0.9);
+
+      // Expanding dark smoke cloud lingers slightly longer and rises
+      const smokeScale = Math.max(0.01, ex.maxRadius * (0.35 + easeOut * 1.15));
+      smokeMesh.position.y = t * 14;
+      smokeMesh.scale.set(smokeScale, smokeScale * 0.78, smokeScale);
+      (smokeMesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, (1 - t) * 0.55);
     }
   }
 
@@ -2285,6 +2477,48 @@ export class RaceRenderer {
     }
 
     this.drawDamageFeedbackOverlay(ctx, engine, w, h);
+
+    // Crisp nearby mine hazard warning badge so mines ahead are never mistaken for pickups
+    if (p.alive) {
+      const fx = Math.cos(p.angle);
+      const fy = Math.sin(p.angle);
+      for (const m of engine.track.mines) {
+        if (!m.alive) continue;
+        const dx = m.x - p.x;
+        const dy = m.y - p.y;
+        const dist = Math.hypot(dx, dy);
+        if (dist > 390 || dist < 18) continue;
+        const fwd = dx * fx + dy * fy;
+        if (fwd < 25) continue;
+        const scr = this.projectWorld(m.x, m.y, m.z + 24, w, h);
+        if (!scr.visible || scr.x < 10 || scr.x > w - 10 || scr.y < 10 || scr.y > h - 10) continue;
+        const alpha = Math.min(1, (390 - dist) / 140);
+        const pulse = 0.8 + 0.2 * Math.sin(engine.raceTime * 14 + m.id);
+        ctx.save();
+        ctx.globalAlpha = alpha * pulse;
+        ctx.translate(scr.x, scr.y);
+        // Red warning triangle
+        ctx.fillStyle = '#ff173b';
+        ctx.strokeStyle = '#090b14';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(0, -13);
+        ctx.lineTo(11, 5);
+        ctx.lineTo(-11, 5);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.font = '900 10px ui-monospace, monospace';
+        ctx.textAlign = 'center';
+        ctx.fillStyle = '#ffffff';
+        ctx.fillText('!', 0, 2);
+        ctx.fillStyle = '#050814';
+        ctx.fillText('地雷', 1, 16);
+        ctx.fillStyle = '#ff4d6d';
+        ctx.fillText('地雷', 0, 15);
+        ctx.restore();
+      }
+    }
 
     // 3D-Projected Enemy HP Bars & Target Lock-On Reticle
     for (const car of engine.cars) {
@@ -2708,6 +2942,31 @@ export class RaceRenderer {
       if (!pod.alive) continue;
       const mp = toMini(pod.x, pod.y);
       ctx.fillRect(mp.x - 1.5, mp.y - 1.5, 3, 3);
+    }
+
+    // Mines as crisp dark-red hazard dots on minimap
+    ctx.fillStyle = '#ff1e3c';
+    for (const m of engine.track.mines) {
+      if (!m.alive) continue;
+      const mp = toMini(m.x, m.y);
+      ctx.beginPath();
+      ctx.arc(mp.x, mp.y, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Green-Cross Repair Orbs as unmistakable green '+' icons on minimap
+    ctx.fillStyle = '#39ff9e';
+    for (const rp of engine.track.repairPods) {
+      if (!rp.alive) continue;
+      const mp = toMini(rp.x, rp.y);
+      ctx.fillRect(mp.x - 3.5, mp.y - 1.2, 7, 2.4);
+      ctx.fillRect(mp.x - 1.2, mp.y - 3.5, 2.4, 7);
+    }
+    for (const orb of engine.pickups) {
+      if (orb.kind !== 'repair') continue;
+      const mp = toMini(orb.x, orb.y);
+      ctx.fillRect(mp.x - 3.5, mp.y - 1.2, 7, 2.4);
+      ctx.fillRect(mp.x - 1.2, mp.y - 3.5, 2.4, 7);
     }
 
     for (const car of engine.cars) {

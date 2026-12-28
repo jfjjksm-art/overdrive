@@ -355,6 +355,12 @@ class OverdriveApp {
           this.syncMaxHp();
           this.showMap();
         },
+        onPickRevive: () => {
+          if (!this.run || this.run.revives >= 2) return;
+          this.run.revives = Math.min(2, this.run.revives + 1);
+          this.syncMaxHp();
+          this.showMap();
+        },
       },
     );
   }

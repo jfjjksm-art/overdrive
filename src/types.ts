@@ -156,6 +156,7 @@ export interface RunState {
   heat: number;
   hp: number;
   maxHp: number;
+  revives: number;
   credits: number;
   parts: Record<PartSlot, InstalledPart>;
   chips: string[];
@@ -310,6 +311,15 @@ export interface WeaponPod {
   respawnTimer: number;
 }
 
+export interface RepairPod {
+  id: number;
+  x: number;
+  y: number;
+  z: number;
+  alive: boolean;
+  respawnTimer: number;
+}
+
 export interface TrackData {
   biome: BiomeId;
   points: TrackPoint[];
@@ -321,6 +331,7 @@ export interface TrackData {
   splitGates: SplitGate[];
   coins: TrackCoin[];
   weaponPods: WeaponPod[];
+  repairPods: RepairPod[];
   mines: TrackMine[];
   laserGates: LaserGate[];
   shortcuts: ShortcutLane[];
@@ -448,6 +459,18 @@ export interface Projectile {
   targetId?: string;
   radius: number;
   pierce?: boolean;
+  turnRate?: number;
+  accelRate?: number;
+}
+
+export interface ExplosionBlast {
+  x: number;
+  y: number;
+  z: number;
+  maxRadius: number;
+  color: string;
+  life: number;
+  maxLife: number;
 }
 
 export interface FirePatch {
@@ -605,6 +628,7 @@ export interface RaceResult {
   startHp: number;
   hpPenalty: number;
   remainingHp: number;
+  revivesUsed: number;
   damageStats: RaceDamageStats;
   chipChoices: ChipDef[];
   partReward?: PartDef;

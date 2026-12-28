@@ -82,6 +82,10 @@ export function renderTopBarHtml(run: RunState, muted: boolean, showBuildBtn = t
           <span class="metric-val" style="color:#ffe64d">$${run.credits}</span>
         </div>
         <div class="metric-item">
+          <span class="metric-label">复活核心</span>
+          <span class="metric-val" style="color:${run.revives > 0 ? '#39ff9e' : '#64748b'}">🔋 ×${run.revives}</span>
+        </div>
+        <div class="metric-item">
           <span class="metric-label">芯片</span>
           <span class="metric-val" style="color:#00f0ff">${run.chips.length}</span>
         </div>
@@ -661,6 +665,7 @@ export function renderRaceDebrief(
     onEquipPart: (part: PartDef) => void;
     onSellPart: (part: PartDef) => void;
     onPickChip: (chip: ChipDef | null) => void;
+    onPickRevive: () => void;
   },
 ) {
   const headline = result.bossKilled
@@ -718,6 +723,7 @@ export function renderRaceDebrief(
   const deltaStr = hpDelta === 0 ? '无损' : hpDelta > 0 ? `+${hpDelta} HP` : `${hpDelta} HP`;
   const deltaColor = hpDelta < 0 ? '#ff3b5c' : hpDelta > 0 ? '#39ff9e' : '#94a3b8';
   const segPct = Math.max(4, (25 / Math.max(25, run.maxHp)) * 100);
+  const reviveFull = run.revives >= 2;
 
   container.innerHTML = `
     <div class="modal-backdrop">
@@ -748,13 +754,19 @@ export function renderRaceDebrief(
           <div class="debrief-hull-note">
             ${
               hpPct < 35
-                ? '🚨 警告：当前耐久极低且会直接继承至下一关！下一站极易暴毙，建议优先避战或前往维修站修复。'
+                ? '🚨 警告：当前耐久极低且会直接继承至下一关！建议领取下方【应急复活核心】或优先前往维修站。'
                 : hpPct < 60
-                  ? '⚠️ 提示：剩余耐久将继承至下一关，请留意路线中的 🔧 维修站或控制擦墙与敌火伤害。'
+                  ? '⚠️ 提示：剩余耐久将继承至下一关，赛道上可拾取 ✚ 绿色维修球回血，也可在下方选择复活核心保底。'
                   : '✓ 剩余耐久将完整带入下一关卡（每格刻度代表 25 点耐久）。'
             }
           </div>
         </div>
+
+        ${
+          result.revivesUsed > 0
+            ? `<div style="font-size:0.85rem;color:#6ee7b7;padding:8px 12px;background:rgba(16,185,129,0.14);border:1px solid rgba(57,255,158,0.45);border-radius:6px;">🔋 本关已消耗 ${result.revivesUsed} 枚应急复活核心触发免死复活（剩余持有：×${run.revives}）。</div>`
+            : ''
+        }
 
         ${renderDamageStatsHtml(result)}
 
@@ -774,12 +786,16 @@ export function renderRaceDebrief(
         ${partBlock}
 
         <div>
-          <div class="panel-title">选择 1 枚超频芯片加入构筑 // DRAFT 1 OVERCLOCK CHIP</div>
+          <div class="panel-title">战利品三选一：安装 1 枚超频芯片 或 领取下方复活道具</div>
           <div class="cards-row">${chipsHtml}</div>
         </div>
 
-        <div style="display:flex;justify-content:flex-end;">
-          <button class="btn btn-sm" id="btn-skip-chip">跳过芯片，改拿 +35 赛博币</button>
+        <div class="debrief-alt-bar">
+          <button class="btn btn-revive" id="btn-pick-revive" ${reviveFull ? 'disabled' : ''}>
+            <span class="btn-revive-title">🔋 领取【应急复活核心】+1（当前 ${run.revives}/2${reviveFull ? ' · 已满' : ''}）</span>
+            <span class="btn-revive-sub">代替芯片奖励 · 爆车时自动免死复活，回复 60% 耐久 + 45 护盾 + 3秒无敌</span>
+          </button>
+          <button class="btn btn-sm" id="btn-skip-chip">🪙 跳过奖励，改拿 +35 赛博币</button>
         </div>
       </div>
     </div>
@@ -799,6 +815,11 @@ export function renderRaceDebrief(
       callbacks.onPickChip(result.chipChoices[Number(el.dataset.pickChip)]);
     });
   });
+  container.querySelector('#btn-pick-revive')?.addEventListener('click', () => {
+    if (run.revives >= 2) return;
+    sound.playUiClick(true);
+    callbacks.onPickRevive();
+  });
   container.querySelector('#btn-skip-chip')?.addEventListener('click', () => {
     sound.playUiClick();
     callbacks.onPickChip(null);
@@ -817,6 +838,9 @@ function renderDamageStatsHtml(result: RaceResult, stageMeta?: { title: string; 
       : '',
     stats.totalHealed > 0
       ? `<span class="dmg-stat-pill heal">💚 本场回血 <strong>+${stats.totalHealed} HP</strong></span>`
+      : '',
+    result.revivesUsed > 0
+      ? `<span class="dmg-stat-pill revive">🔋 触发复活 <strong>×${result.revivesUsed}</strong></span>`
       : '',
     stageMeta
       ? `<span class="dmg-stat-pill entry">入场 <strong>${result.startHp}</strong> → 结算 <strong>${result.remainingHp}/${stageMeta.maxHp}</strong></span>`
@@ -1162,7 +1186,7 @@ export function updateRaceHud(
           <div id="hud-skill-wrap"></div>
           <span class="mono" style="font-size:0.72rem;color:#94a3b8;">R 回正</span>
         </div>
-        <div class="hud-key-hints">WASD 驾驶 · Space 跳漂 · Shift 氮气 · 拾取菱形武装</div>
+        <div class="hud-key-hints">WASD 驾驶 · Space 跳漂 · Shift 氮气 · ✚ 绿球回血 · ⚠️ 躲红雷</div>
       </div>
 
       <div class="hud-hp-dock-wrap">
@@ -1172,6 +1196,7 @@ export function updateRaceHud(
           <div class="hud-hp-head">
             <div class="hud-hp-title-group">
               <span class="hud-hp-label" id="hud-hp-label">HULL 车体耐久</span>
+              <span class="hud-revive-pill hidden" id="hud-revive-pill">🔋 复活 ×1</span>
               <span class="hud-shield-pill hidden" id="hud-shield-pill">🛡️ +0</span>
             </div>
             <div class="hud-hp-num-group">
@@ -1265,6 +1290,16 @@ export function updateRaceHud(
   if (hpLabel) {
     hpLabel.textContent = hpCritical ? '⚠️ 耐久危急 HULL CRITICAL' : 'HULL 车体耐久';
     hpLabel.style.color = hpCritical ? '#ff4d6d' : '#cbd5e1';
+  }
+
+  const revivePill = q('#hud-revive-pill');
+  if (revivePill) {
+    if (engine.run.revives > 0) {
+      revivePill.classList.remove('hidden');
+      revivePill.textContent = `🔋 复活 ×${engine.run.revives}`;
+    } else {
+      revivePill.classList.add('hidden');
+    }
   }
 
   const shieldPill = q('#hud-shield-pill');

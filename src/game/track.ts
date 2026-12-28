@@ -5,6 +5,7 @@ import {
   JumpRamp,
   LaserGate,
   MutatorId,
+  RepairPod,
   ShortcutLane,
   SplitGate,
   TrackCoin,
@@ -45,6 +46,7 @@ export function generateTrack(
   mutators: MutatorId[],
   isBoss = false,
   biome: BiomeId = 'sakura_canyon',
+  layer = 0,
 ): TrackData {
   const rng = createRng(seed);
   // Sweeping Mario Kart style circuit with wide flowing bends & long speedways
@@ -316,15 +318,16 @@ export function generateTrack(
     });
   }
 
-  // Hazard Mines
+  // Hazard Mines (spaced fairly, lighter on Stage 1)
   const hasMinefield = mutators.includes('minefield');
   const mines: TrackMine[] = [];
   let mineId = 1;
-  const mineCount = hasMinefield ? 18 : isBoss ? 6 : 4;
+  const mineCount = hasMinefield ? 14 : isBoss ? 5 : layer === 0 ? 2 : 3;
   for (let i = 0; i < mineCount; i++) {
-    const idx = (18 + Math.floor(rng() * (N - 34))) % N;
+    const segSpan = (N - 36) / Math.max(1, mineCount);
+    const idx = Math.floor(20 + i * segSpan + rng() * segSpan * 0.72) % N;
     const pt = points[idx];
-    const offset = (rng() - 0.5) * pt.width * 1.3;
+    const offset = (rng() - 0.5) * pt.width * 1.15;
     mines.push({
       id: mineId++,
       x: pt.x + pt.nx * offset,
@@ -334,7 +337,7 @@ export function generateTrack(
       alive: true,
       respawnTimer: 0,
       ownerId: null,
-      damage: 20,
+      damage: 12,
     });
   }
   for (const sc of shortcuts) {
@@ -348,7 +351,7 @@ export function generateTrack(
       alive: true,
       respawnTimer: 0,
       ownerId: null,
-      damage: 22,
+      damage: 14,
     });
   }
 
@@ -440,6 +443,36 @@ export function generateTrack(
     }
   }
 
+  // Random Trackside Green-Cross Repair Orbs (4 spaced along the track for active sustain!)
+  const repairPods: RepairPod[] = [];
+  let repairId = 1;
+  const repairCount = 4;
+  for (let r = 0; r < repairCount; r++) {
+    const baseFrac = (r + 0.25 + rng() * 0.55) / repairCount;
+    const idx = Math.floor(14 + baseFrac * (N - 26)) % N;
+    const pt = points[idx];
+    let lat = (rng() - 0.5) * pt.width * 1.1;
+    let rx = pt.x + pt.nx * lat;
+    let ry = pt.y + pt.ny * lat;
+    // Keep repair orb safely separated from any mine
+    for (const m of mines) {
+      if (Math.hypot(rx - m.x, ry - m.y) < 70) {
+        lat = -lat || pt.width * 0.45;
+        rx = pt.x + pt.nx * lat;
+        ry = pt.y + pt.ny * lat;
+        break;
+      }
+    }
+    repairPods.push({
+      id: repairId++,
+      x: rx,
+      y: ry,
+      z: getBankedHeight(pt, lat) + 14,
+      alive: true,
+      respawnTimer: 0,
+    });
+  }
+
   const themeHues =
     biome === 'sakura_canyon'
       ? [338, 192]
@@ -459,6 +492,7 @@ export function generateTrack(
     splitGates,
     coins,
     weaponPods,
+    repairPods,
     mines,
     laserGates,
     shortcuts,

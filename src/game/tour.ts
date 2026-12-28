@@ -278,6 +278,7 @@ export function createNewRun(chassisId: string, heat: number): RunState {
     heat,
     hp: 100,
     maxHp: 100,
+    revives: 0,
     credits: 65,
     parts,
     chips,
