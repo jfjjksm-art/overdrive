@@ -1120,17 +1120,54 @@ export function updateRaceHud(
 
   const bossBar =
     engine.bossCar && engine.bossCar.alive
-      ? `
-        <div class="boss-hud-bar">
-          <div class="boss-hud-head">
-            <span style="color:${engine.bossCar.color};">${engine.bossCar.name} ${engine.bossCar.bossPhase2 ? '· 二阶段狂暴!' : ''}</span>
-            <span class="mono">${Math.max(0, Math.round(engine.bossCar.hp))} / ${engine.bossCar.maxHp}</span>
-          </div>
-          <div class="boss-hp-track">
-            <div class="boss-hp-fill" style="width:${Math.max(0, (engine.bossCar.hp / engine.bossCar.maxHp) * 100)}%"></div>
-          </div>
-        </div>
-      `
+      ? (() => {
+          const b = engine.bossCar;
+          const bPct = Math.max(0, Math.min(100, (b.hp / Math.max(1, b.maxHp)) * 100));
+          const isOverheat = b.bossOverheatTimer > 0;
+          const isTelegraph = b.bossTelegraphTimer > 0;
+          const barCls = isOverheat ? 'overheat' : isTelegraph ? 'telegraph' : b.bossPhase2 ? 'phase2' : '';
+          const gapM = engine.bossGapMeters;
+          const gapHtml =
+            gapM > 4
+              ? `<span class="boss-gap-pill ahead">领先你 ${gapM}M</span>`
+              : gapM < -4
+                ? `<span class="boss-gap-pill behind">后方紧逼 ${Math.abs(gapM)}M</span>`
+                : `<span class="boss-gap-pill neck">🔥 并驾齐驱</span>`;
+          const stateHtml = isOverheat
+            ? `<span class="boss-state-pill break">💥 过热破防 +40% 伤 (${b.bossOverheatTimer.toFixed(1)}s)</span>`
+            : isTelegraph
+              ? `<span class="boss-state-pill tele">⚠️ ${b.bossTelegraphLabel || '大招蓄力中！'}</span>`
+              : b.bossPhase2
+                ? `<span class="boss-state-pill p2">🔥 二阶段狂暴</span>`
+                : '';
+          const slipHtml = engine.playerBossSlipstream
+            ? `<div class="boss-slipstream-pill">💨 咬住王牌尾流 · 极速 +14% & 持续充氮气</div>`
+            : '';
+          const tauntHtml =
+            engine.bossTauntTimer > 0 && engine.bossTauntText
+              ? `<div class="boss-taunt-bar"><span style="color:${b.color};font-weight:900;">${engine.bossTauntSpeaker}：</span>「${engine.bossTauntText}」</div>`
+              : '';
+          return `
+            <div class="boss-hud-stack">
+              <div class="boss-hud-bar ${barCls}">
+                <div class="boss-hud-head">
+                  <div class="boss-hud-title">
+                    <span style="color:${b.color};">👑 ${b.name}</span>
+                    ${gapHtml}
+                    ${stateHtml}
+                  </div>
+                  <span class="mono">${Math.max(0, Math.round(b.hp))} / ${b.maxHp}</span>
+                </div>
+                <div class="boss-hp-track">
+                  <div class="boss-hp-fill ${isOverheat ? 'overheat' : ''}" style="width:${bPct}%"></div>
+                  <div class="boss-hp-p2-mark" title="二阶段阈值"></div>
+                </div>
+              </div>
+              ${slipHtml}
+              ${tauntHtml}
+            </div>
+          `;
+        })()
       : '';
 
   const skillReady = p.skillCooldown <= 0;
@@ -1255,7 +1292,10 @@ export function updateRaceHud(
     mutEl.innerHTML = mutPills;
   }
   const bossWrap = q('#hud-boss-wrap');
-  if (bossWrap) bossWrap.innerHTML = bossBar;
+  if (bossWrap && bossWrap.dataset.last !== bossBar) {
+    bossWrap.dataset.last = bossBar;
+    bossWrap.innerHTML = bossBar;
+  }
   const muteBtn = q('#hud-mute-btn');
   if (muteBtn) muteBtn.textContent = muted ? '🔇' : '🔊';
 

@@ -7,6 +7,7 @@ import {
 } from '../data/content';
 import {
   ArcBeam,
+  BossId,
   CarEntity,
   DamageDirectionIndicator,
   DamageLogEntry,
@@ -177,12 +178,21 @@ export class RaceEngine {
   public damageFeed: DamageLogEntry[] = [];
   public explosions: ExplosionBlast[] = [];
   public revivesUsed = 0;
+  public playerBossSlipstream = false;
+  public bossGapMeters = 0; // positive = Boss ahead of player, negative = player ahead of Boss
+  public bossTauntSpeaker = '';
+  public bossTauntText = '';
+  public bossTauntTimer = 0;
 
   private nextProjId = 1;
   private nextMineId = 500;
   private nextDamageLogId = 1;
   private playerHitSfxCooldown = 0;
   private playerRamDmgCooldown = 0;
+  private bossIntroPlayed = false;
+  private bossOverheatTauntPlayed = false;
+  private bossTauntCooldown = 0;
+  private bossWasAhead = true;
   private lowHpBeepTimer = 0.8;
   private playerDotAccum = 0;
   private playerDotFlushTimer = 0;
@@ -253,7 +263,10 @@ export class RaceEngine {
     const chassis = getChassisDef(this.run.chassisId);
     const overclockGlobal = this.activeMutators.includes('overclock_zone');
     const heatScale = 1 + this.run.heat * 0.065;
-    const layerScale = 1 + this.node.layer * 0.045;
+    const hpLayerScale = 1 + this.node.layer * 0.11;
+    const dmgLayerScale = 1 + this.node.layer * 0.10;
+    const speedLayerScale = 1 + this.node.layer * 0.042;
+    const rateLayerScale = 1 + this.node.layer * 0.045;
 
     const totalCars = this.node.type === 'boss' ? 2 : this.node.rivals + 1;
     const startPt = this.track.points[0];
@@ -366,6 +379,9 @@ export class RaceEngine {
       aiSkillTimer: 0,
       bossPhase2: false,
       bossAbilityTimer: 0,
+      bossTelegraphTimer: 0,
+      bossTelegraphLabel: '',
+      bossOverheatTimer: 0,
       overtakenIds: new Set(),
     };
     this.cars.push(this.player);
@@ -431,7 +447,7 @@ export class RaceEngine {
         weaponDmg: bDef.weaponDmg * heatScale,
         weaponRate: bDef.weaponRate * (overclockGlobal ? 1.25 : 1),
         weaponRange: bDef.weaponRange * 1.12,
-        weaponCooldown: 1.0,
+        weaponCooldown: 1.1,
         weaponActiveTimer: 0,
         weaponMaxActive: 12,
         aiShieldCooldown: 0,
@@ -440,10 +456,10 @@ export class RaceEngine {
         accel: bDef.accel * 1.12 * (overclockGlobal ? 1.1 : 1),
         turnRate: 2.5,
         driftControl: 1.2,
-        nitroPower: 1.28,
+        nitroPower: 1.22,
         ramPower: bDef.ramPower,
-        armorDr: 0.1,
-        mass: bDef.id === 'crimson_tyrant' ? 1.65 : 1.15,
+        armorDr: 0.08,
+        mass: bDef.id === 'crimson_tyrant' ? 1.55 : 1.15,
         trackIdx: this.track.points.length - 3,
         trackS: bPos.s,
         lateralOffset: 0,
@@ -455,10 +471,13 @@ export class RaceEngine {
         finishTime: 0,
         alive: true,
         aiTargetOffset: 0,
-        aiAggression: 0.9,
+        aiAggression: 0.85,
         aiSkillTimer: 4.5,
         bossPhase2: false,
-        bossAbilityTimer: 3.5,
+        bossAbilityTimer: 4.8,
+        bossTelegraphTimer: 0,
+        bossTelegraphLabel: '',
+        bossOverheatTimer: 0,
         overtakenIds: new Set(),
       };
       this.bossCar = boss;
@@ -475,10 +494,11 @@ export class RaceEngine {
         const pos = placeOnGrid(i);
         const pal = RIVAL_PALETTES[i % RIVAL_PALETTES.length];
         const eliteUnit = isEliteRace && i < 2;
-        const baseHp = (eliteUnit ? 315 : 215) * layerScale * heatScale;
+        const baseHp = (eliteUnit ? 315 : 215) * hpLayerScale * heatScale;
         const baseSpeed =
-          (496 + (i % 3) * 19 + (eliteUnit ? 24 : 0)) *
-          (1 + this.node.layer * 0.022 + this.run.heat * 0.025) *
+          (496 + (i % 3) * 19 + (eliteUnit ? 28 : 0)) *
+          speedLayerScale *
+          (1 + this.run.heat * 0.025) *
           (overclockGlobal ? 1.13 : 1);
         const wKind = rivalWeapons[(i + this.node.layer) % rivalWeapons.length];
 
@@ -538,19 +558,19 @@ export class RaceEngine {
           fireRateBuffTimer: 0,
           spinoutTimer: 0,
           weaponKind: wKind,
-          weaponDmg: (eliteUnit ? 7.8 : 5.2) * layerScale * heatScale,
-          weaponRate: (eliteUnit ? 1.35 : 0.95) * (overclockGlobal ? 1.25 : 1),
-          weaponRange: eliteUnit ? 315 : 265,
+          weaponDmg: (eliteUnit ? 7.8 : 5.2) * dmgLayerScale * heatScale,
+          weaponRate: (eliteUnit ? 1.35 : 0.95) * rateLayerScale * (overclockGlobal ? 1.25 : 1),
+          weaponRange: eliteUnit ? 330 : 275 + this.node.layer * 10,
           weaponCooldown: 1.2 + Math.random() * 0.8,
           weaponActiveTimer: 0,
           weaponMaxActive: 12,
           aiShieldCooldown: 0,
           aiNitroTimer: 0,
           topSpeed: baseSpeed,
-          accel: 545 * layerScale,
+          accel: 545 * speedLayerScale,
           turnRate: 2.5,
           driftControl: 1.0,
-          nitroPower: 1.22,
+          nitroPower: eliteUnit ? 1.24 : 1.2,
           ramPower: eliteUnit ? 1.15 : 0.85,
           armorDr: eliteUnit ? 0.08 : 0,
           mass: eliteUnit ? 1.2 : 0.95,
@@ -565,10 +585,13 @@ export class RaceEngine {
           finishTime: 0,
           alive: true,
           aiTargetOffset: (i % 2 === 0 ? -1 : 1) * (18 + (i % 3) * 16),
-          aiAggression: eliteUnit ? 0.78 : 0.45 + (i % 3) * 0.14,
-          aiSkillTimer: 3 + Math.random() * 4,
+          aiAggression: eliteUnit ? 0.82 : 0.45 + this.node.layer * 0.06 + (i % 3) * 0.12,
+          aiSkillTimer: 2.6 + Math.random() * 3.4,
           bossPhase2: false,
           bossAbilityTimer: 0,
+          bossTelegraphTimer: 0,
+          bossTelegraphLabel: '',
+          bossOverheatTimer: 0,
           overtakenIds: new Set(),
         });
       }
@@ -579,6 +602,12 @@ export class RaceEngine {
     this.bannerText = text;
     this.bannerColor = color;
     this.bannerTimer = duration;
+  }
+
+  public showBossTaunt(speaker: string, text: string, duration = 3.2) {
+    this.bossTauntSpeaker = speaker;
+    this.bossTauntText = text;
+    this.bossTauntTimer = duration;
   }
 
   public spawnParticles(
@@ -736,15 +765,47 @@ export class RaceEngine {
     this.updateVfx(dt);
     this.updateRankings();
 
-    // Boss Phase 2
-    if (this.bossCar && this.bossCar.alive && !this.bossCar.bossPhase2) {
-      if (
-        this.bossCar.hp <= this.bossCar.maxHp * 0.52 ||
-        this.player.lap >= this.node.laps ||
-        this.bossCar.lap >= this.node.laps
-      ) {
-        this.triggerBossPhase2(this.bossCar);
+    // Boss Duel Telemetry, Cyber Taunts & Phase 2
+    if (this.bossTauntTimer > 0) this.bossTauntTimer = Math.max(0, this.bossTauntTimer - dt);
+    if (this.bossTauntCooldown > 0) this.bossTauntCooldown = Math.max(0, this.bossTauntCooldown - dt);
+
+    if (this.bossCar && this.bossCar.alive && this.player.alive) {
+      const gapUnits = this.bossCar.totalProgress - this.player.totalProgress;
+      this.bossGapMeters = Math.round(gapUnits / 10);
+
+      if (!this.bossIntroPlayed && this.raceTime > 0.8 && !this.finished) {
+        this.bossIntroPlayed = true;
+        const introLines: Record<BossId, string> = {
+          neon_phantom: '能跟上我的霓虹尾迹，才配谈冠军！',
+          crimson_tyrant: '敢撞上来吗？我会把你碾成赛道废铁！',
+          volt_stalker: '轨道雷暴已锁定全场——无处可逃！',
+        };
+        this.showBossTaunt(this.bossCar.name, introLines[this.bossCar.bossId!], 3.8);
       }
+
+      if (!this.finished && this.raceTime > 6.0 && this.bossTauntCooldown <= 0) {
+        if (this.bossWasAhead && gapUnits < -65) {
+          this.bossWasAhead = false;
+          this.bossTauntCooldown = 11;
+          this.showBossTaunt(this.bossCar.name, '有点意思……竟然敢超我的车！', 3.0);
+        } else if (!this.bossWasAhead && gapUnits > 110) {
+          this.bossWasAhead = true;
+          this.bossTauntCooldown = 11;
+          this.showBossTaunt(this.bossCar.name, '怎么，这么快就只看得到我尾灯了？', 3.0);
+        }
+      }
+
+      if (!this.bossCar.bossPhase2) {
+        if (
+          this.bossCar.hp <= this.bossCar.maxHp * 0.52 ||
+          this.player.lap >= this.node.laps ||
+          this.bossCar.lap >= this.node.laps
+        ) {
+          this.triggerBossPhase2(this.bossCar);
+        }
+      }
+    } else {
+      this.playerBossSlipstream = false;
     }
 
     if (!this.finished) {
@@ -1075,8 +1136,9 @@ export class RaceEngine {
 
     car.angle = wrapAngle(car.angle + car.angVel * dt);
 
-    // Slipstream Siphon check
+    // Slipstream Siphon check + Built-in Boss Duel Chase Slipstream
     let slipstreamBonus = 1.0;
+    this.playerBossSlipstream = false;
     if (this.hasChip('slipstream_siphon')) {
       for (const other of this.cars) {
         if (other.id === car.id || !other.alive) continue;
@@ -1094,6 +1156,30 @@ export class RaceEngine {
       }
     }
 
+    if (this.bossCar && this.bossCar.alive && !this.finished && car.speed > 200) {
+      const bossLead = this.bossCar.totalProgress - car.totalProgress;
+      if (bossLead > 55 && bossLead < 680) {
+        this.playerBossSlipstream = true;
+        slipstreamBonus = Math.max(slipstreamBonus, this.hasChip('slipstream_siphon') ? 1.2 : 1.14);
+        car.nitro = Math.min(car.nitroCap, car.nitro + 14 * dt);
+        if (Math.random() < 0.25) {
+          this.particles.push({
+            x: car.x + Math.cos(car.angle) * 26 + (Math.random() - 0.5) * 18,
+            y: car.y + Math.sin(car.angle) * 26 + (Math.random() - 0.5) * 18,
+            z: car.z + 6 + Math.random() * 6,
+            vx: -Math.cos(car.angle) * 140,
+            vy: -Math.sin(car.angle) * 140,
+            vz: 4,
+            size: 2.6,
+            color: '#38bdf8',
+            alpha: 0.72,
+            life: 0.18,
+            maxLife: 0.18,
+          });
+        }
+      }
+    }
+
     const reaperActive = this.hasChip('reaper_protocol') && car.hp < car.maxHp * 0.5;
     const speedCapMult =
       (car.isNitro ? car.nitroPower : 1) *
@@ -1105,7 +1191,8 @@ export class RaceEngine {
     const effectiveAccel =
       car.accel *
       (car.isNitro ? 1.55 : 1) *
-      (car.driftBoostTimer > 0 ? 1.4 : 1);
+      (car.driftBoostTimer > 0 ? 1.4 : 1) *
+      (this.playerBossSlipstream ? 1.14 : 1);
 
     if (throttle > 0) {
       car.vx += Math.cos(car.angle) * effectiveAccel * throttle * dt;
@@ -1217,17 +1304,21 @@ export class RaceEngine {
       car.aiSkillTimer = 2.0 + Math.random() * 2.2;
       car.aiTargetOffset = (Math.random() - 0.5) * targetPt.width * 1.05;
 
-      // Straightaway AI Nitro burst so rivals apply realistic speed pressure
+      // Straightaway AI Nitro burst (Boss NEVER spams nitro once 16M+ ahead or while overheated!)
       if (
         !this.finished &&
         this.raceTime > 3.5 &&
         car.aiNitroTimer <= 0 &&
         Math.abs(aheadCurv) < 0.00055 &&
-        (gapToPlayer > -260 || car.isBoss)
+        (car.isBoss ? gapToPlayer > -160 && car.bossOverheatTimer <= 0 : gapToPlayer > -260)
       ) {
-        const nitroChance = car.isBoss ? 0.6 : car.isElite ? 0.48 : 0.36;
+        const nitroChance = car.isBoss
+          ? 0.52
+          : car.isElite
+            ? 0.56
+            : Math.min(0.62, 0.36 + this.node.layer * 0.045);
         if (Math.random() < nitroChance) {
-          car.aiNitroTimer = 1.35;
+          car.aiNitroTimer = car.isBoss ? 1.15 : 1.35;
         }
       }
     }
@@ -1291,15 +1382,27 @@ export class RaceEngine {
 
     let paceMult = 1.0;
     if (this.player.alive && !this.finished) {
-      if (gapToPlayer > 850) paceMult = 1.1;
-      else if (gapToPlayer < -1200) paceMult = 0.92;
+      if (car.isBoss) {
+        // Dynamic Close-Quarters Boss Duel Pacing: NEVER vanishes out of sight, ALWAYS stays interactive!
+        if (gapToPlayer < -540) paceMult = 0.68;
+        else if (gapToPlayer < -360) paceMult = 0.77;
+        else if (gapToPlayer < -210) paceMult = 0.87;
+        else if (gapToPlayer > 620) paceMult = 1.22;
+        else if (gapToPlayer > 260) paceMult = 1.13;
+      } else {
+        // Mid/late stage rivals maintain lively racing pressure
+        if (gapToPlayer > 480) paceMult = Math.min(1.2, 1.1 + this.node.layer * 0.022);
+        else if (gapToPlayer < -950) paceMult = 0.9;
+      }
     }
     const curveSlow = Math.abs(aheadCurv) > 0.0017 ? 0.85 : Math.abs(aheadCurv) > 0.0011 ? 0.93 : 1.0;
     const shockSlow = car.shockedTimer > 0 ? 0.74 : 1.0;
-    const bossBoost = car.isBoss && car.bossPhase2 ? 1.09 : 1.0;
+    const bossBoost = car.isBoss && car.bossPhase2 ? 1.05 : 1.0;
+    const overheatSlow = car.isBoss && car.bossOverheatTimer > 0 ? 0.88 : 1.0;
     const nitroBoost = car.isNitro ? car.nitroPower : 1.0;
 
-    const targetSpeed = car.topSpeed * paceMult * curveSlow * shockSlow * bossBoost * nitroBoost;
+    const targetSpeed =
+      car.topSpeed * paceMult * curveSlow * shockSlow * bossBoost * overheatSlow * nitroBoost;
     const accel = car.accel * (car.isNitro ? 1.4 : 1);
     car.vx += Math.cos(car.angle) * accel * dt;
     car.vy += Math.sin(car.angle) * accel * dt;
@@ -1336,60 +1439,100 @@ export class RaceEngine {
 
   private triggerBossPhase2(boss: CarEntity) {
     boss.bossPhase2 = true;
-    boss.weaponActiveTimer = Math.max(boss.weaponActiveTimer, 6.0);
+    boss.bossOverheatTimer = 0;
+    boss.weaponActiveTimer = Math.max(boss.weaponActiveTimer, 5.5);
     const def = BOSSES[boss.bossId!];
     sound.playSkill();
     sound.setIntense(true);
     this.shakeAmount = 14;
     this.spawnShockwave(boss.x, boss.y, boss.z, 260, def.color, 0.6);
     this.showBanner(`⚠️ 王牌二阶段狂暴：${def.phase2Name}！`, def.color, 2.8);
+    this.showBossTaunt(boss.name, '好戏才刚刚开始——全功率解放！', 3.4);
     this.addFloatingText(boss.x, boss.y, boss.z + 18, def.phase2Name, def.color, 1.35);
   }
 
   private updateBossAbilities(boss: CarEntity, dt: number) {
-    boss.bossAbilityTimer -= dt;
+    // 1. Overheat Break Window (Boss slows 12% and takes +40% damage after each signature skill!)
+    if (boss.bossOverheatTimer > 0) {
+      boss.bossOverheatTimer = Math.max(0, boss.bossOverheatTimer - dt);
+      if (Math.random() < 0.55) {
+        this.particles.push({
+          x: boss.x + (Math.random() - 0.5) * 20,
+          y: boss.y + (Math.random() - 0.5) * 20,
+          z: boss.z + 14,
+          vx: (Math.random() - 0.5) * 40,
+          vy: (Math.random() - 0.5) * 40,
+          vz: 55 + Math.random() * 45,
+          size: 5.2,
+          color: Math.random() < 0.45 ? '#ffe64d' : '#e2e8f0',
+          alpha: 0.78,
+          life: 0.36,
+          maxLife: 0.36,
+        });
+      }
+    }
 
     if (boss.bossId === 'neon_phantom' && (boss.isDrifting || boss.bossPhase2)) {
       boss.driftTrailAccum += dt;
-      if (boss.driftTrailAccum >= 0.22) {
+      if (boss.driftTrailAccum >= 0.25) {
         boss.driftTrailAccum = 0;
         this.firePatches.push({
           x: boss.x - Math.cos(boss.angle) * 24,
           y: boss.y - Math.sin(boss.angle) * 24,
           z: boss.z,
-          radius: 26,
+          radius: 24,
           ownerId: boss.id,
-          life: 2.3,
-          maxLife: 2.3,
-          damagePerSec: 22,
+          life: 1.9,
+          maxLife: 1.9,
+          damagePerSec: 18,
           color: '#00f0ff',
         });
       }
     }
 
-    if (boss.bossAbilityTimer > 0) return;
     const p2 = boss.bossPhase2;
 
-    // Periodic natural Boss weapon overcharge in addition to stealing track prisms
-    if (boss.weaponActiveTimer <= 0.5 && Math.random() < (p2 ? 0.65 : 0.48)) {
-      boss.weaponActiveTimer = Math.max(boss.weaponActiveTimer, p2 ? 5.2 : 4.2);
-      this.addFloatingText(boss.x, boss.y, boss.z + 16, '王牌武装充能!', boss.accent, 1.0);
-    }
+    // 2. Active Ability Telegraph -> Execute -> Trigger Overheat Break!
+    if (boss.bossTelegraphTimer > 0) {
+      boss.bossTelegraphTimer -= dt;
+      if (Math.random() < 0.65) {
+        this.particles.push({
+          x: boss.x + (Math.random() - 0.5) * 34,
+          y: boss.y + (Math.random() - 0.5) * 34,
+          z: boss.z + 14,
+          vx: (Math.random() - 0.5) * 60,
+          vy: (Math.random() - 0.5) * 60,
+          vz: 50,
+          size: 4.2,
+          color: boss.accent,
+          alpha: 0.9,
+          life: 0.24,
+          maxLife: 0.24,
+        });
+      }
+      if (boss.bossTelegraphTimer > 0) return;
 
-    if (boss.bossId === 'neon_phantom') {
-      boss.bossAbilityTimer = p2 ? 3.5 : 5.2;
-      if (p2) {
-        this.spawnParticles(boss.x, boss.y, boss.z, 18, '#00f0ff', 60, 220, 4, 0.4);
-        const blinkPt = sampleTrackAtS(this.track, boss.trackS + 200);
-        const lat = (Math.random() - 0.5) * 60;
-        boss.x = blinkPt.x + blinkPt.nx * lat;
-        boss.y = blinkPt.y + blinkPt.ny * lat;
-        boss.z = getBankedHeight(blinkPt, lat);
-        boss.angle = Math.atan2(blinkPt.ty, blinkPt.tx);
-        this.spawnShockwave(boss.x, boss.y, boss.z, 105, '#ff2a78', 0.35);
+      boss.bossTelegraphLabel = '';
+      if (boss.bossId === 'neon_phantom') {
+        if (p2) {
+          // Duel-range stylish blink inside player's forward sightline (never escapes off the map!)
+          this.spawnParticles(boss.x, boss.y, boss.z, 18, '#00f0ff', 60, 220, 4, 0.4);
+          const desiredS = Math.min(
+            this.player.trackS + 210,
+            Math.max(boss.trackS + 40, this.player.trackS + 125),
+          );
+          const blinkPt = sampleTrackAtS(this.track, desiredS);
+          const lat = (Math.random() - 0.5) * 68;
+          boss.x = blinkPt.x + blinkPt.nx * lat;
+          boss.y = blinkPt.y + blinkPt.ny * lat;
+          boss.z = getBankedHeight(blinkPt, lat);
+          boss.angle = Math.atan2(blinkPt.ty, blinkPt.tx);
+        }
+        this.spawnShockwave(boss.x, boss.y, boss.z, 115, '#ff2a78', 0.38);
         const baseA = Math.atan2(this.player.y - boss.y, this.player.x - boss.x);
-        for (let k = -2; k <= 2; k++) {
-          const a = baseA + k * 0.2;
+        const halfSpread = p2 ? 2 : 1;
+        for (let k = -halfSpread; k <= halfSpread; k++) {
+          const a = baseA + k * 0.22;
           this.projectiles.push({
             id: this.nextProjId++,
             ownerId: boss.id,
@@ -1397,82 +1540,115 @@ export class RaceEngine {
             x: boss.x,
             y: boss.y,
             z: boss.z + 10,
-            vx: Math.cos(a) * 580,
-            vy: Math.sin(a) * 580,
+            vx: Math.cos(a) * 510,
+            vy: Math.sin(a) * 510,
             vz: 0,
             angle: a,
-            damage: 13,
-            life: 1.5,
-            maxLife: 1.5,
+            damage: 11,
+            life: 1.45,
+            maxLife: 1.45,
             color: '#ff2a78',
             homing: false,
             radius: 7,
           });
         }
         sound.playShot('railgun');
-      }
-    } else if (boss.bossId === 'crimson_tyrant') {
-      boss.bossAbilityTimer = p2 ? 3.0 : 4.6;
-      this.track.mines.push({
-        id: this.nextMineId++,
-        x: boss.x - Math.cos(boss.angle) * 30,
-        y: boss.y - Math.sin(boss.angle) * 30,
-        z: boss.z,
-        radius: 19,
-        alive: true,
-        respawnTimer: 999,
-        ownerId: boss.id,
-        damage: 22,
-        isFlame: true,
-      });
-      if (p2) {
-        boss.vx += Math.cos(boss.angle) * 230;
-        boss.vy += Math.sin(boss.angle) * 230;
-        this.spawnShockwave(boss.x, boss.y, boss.z, 150, '#ff3344', 0.4);
-        for (let k = 0; k < 8; k++) {
-          const a = (k / 8) * Math.PI * 2 + boss.angle;
-          this.projectiles.push({
-            id: this.nextProjId++,
+      } else if (boss.bossId === 'crimson_tyrant') {
+        this.track.mines.push({
+          id: this.nextMineId++,
+          x: boss.x - Math.cos(boss.angle) * 32,
+          y: boss.y - Math.sin(boss.angle) * 32,
+          z: boss.z,
+          radius: 19,
+          alive: true,
+          respawnTimer: 999,
+          ownerId: boss.id,
+          damage: 16,
+          isFlame: true,
+        });
+        if (p2) {
+          boss.vx += Math.cos(boss.angle) * 145;
+          boss.vy += Math.sin(boss.angle) * 145;
+          this.spawnShockwave(boss.x, boss.y, boss.z, 150, '#ff3344', 0.42);
+          for (let k = 0; k < 8; k++) {
+            const a = (k / 8) * Math.PI * 2 + boss.angle;
+            this.projectiles.push({
+              id: this.nextProjId++,
+              ownerId: boss.id,
+              kind: 'boss_mortar',
+              x: boss.x,
+              y: boss.y,
+              z: boss.z + 10,
+              vx: Math.cos(a) * 380,
+              vy: Math.sin(a) * 380,
+              vz: 0,
+              angle: a,
+              damage: 11,
+              life: 1.4,
+              maxLife: 1.4,
+              color: '#ff6b00',
+              homing: false,
+              radius: 8,
+            });
+          }
+          sound.playBoost(0.8);
+        }
+      } else if (boss.bossId === 'volt_stalker') {
+        const strikeCount = p2 ? 3 : 1;
+        for (let i = 0; i < strikeCount; i++) {
+          const aheadS = this.player.trackS + 195 + i * 125;
+          const pt = sampleTrackAtS(this.track, aheadS);
+          const lat = (Math.random() - 0.5) * pt.width * 1.0;
+          this.lightningStrikes.push({
+            x: pt.x + pt.nx * lat,
+            y: pt.y + pt.ny * lat,
+            z: getBankedHeight(pt, lat),
+            radius: 54,
+            timer: 1.2 + i * 0.28,
+            maxTimer: 1.2 + i * 0.28,
+            struck: false,
+            damage: 16,
             ownerId: boss.id,
-            kind: 'boss_mortar',
-            x: boss.x,
-            y: boss.y,
-            z: boss.z + 10,
-            vx: Math.cos(a) * 410,
-            vy: Math.sin(a) * 410,
-            vz: 0,
-            angle: a,
-            damage: 14,
-            life: 1.4,
-            maxLife: 1.4,
-            color: '#ff6b00',
-            homing: false,
-            radius: 8,
           });
         }
-        sound.playBoost(0.8);
+        if (p2) this.fireHomingSalvo(boss, 1, 10, '#ffe64d');
       }
-    } else if (boss.bossId === 'volt_stalker') {
-      boss.bossAbilityTimer = p2 ? 2.9 : 4.5;
-      const strikeCount = p2 ? 3 : 1;
-      for (let i = 0; i < strikeCount; i++) {
-        const aheadS = this.player.trackS + 190 + i * 120;
-        const pt = sampleTrackAtS(this.track, aheadS);
-        const lat = (Math.random() - 0.5) * pt.width * 1.05;
-        this.lightningStrikes.push({
-          x: pt.x + pt.nx * lat,
-          y: pt.y + pt.ny * lat,
-          z: getBankedHeight(pt, lat),
-          radius: 56,
-          timer: 1.1 + i * 0.25,
-          maxTimer: 1.1 + i * 0.25,
-          struck: false,
-          damage: 22,
-          ownerId: boss.id,
-        });
+
+      // Open a rewarding 2.8s Overheat Break Window after every signature attack!
+      boss.bossOverheatTimer = 2.8;
+      boss.bossAbilityTimer = p2 ? 5.6 : 6.8;
+      this.spawnShockwave(boss.x, boss.y, boss.z, 125, '#ffe64d', 0.42);
+      this.addFloatingText(boss.x, boss.y, boss.z + 24, '💥 过热破防! 承伤+40%', '#ffe64d', 1.3);
+      if (!this.bossOverheatTauntPlayed || this.bossTauntTimer <= 0) {
+        this.bossOverheatTauntPlayed = true;
+        this.showBossTaunt(boss.name, '啧，核心过热了……别趁机靠近！', 2.8);
       }
-      if (p2) this.fireHomingSalvo(boss, 2, 11, '#ffe64d');
+      return;
     }
+
+    // 3. Countdown to next Telegraphed Signature Skill (paused while overheated)
+    if (boss.bossOverheatTimer > 0) return;
+    boss.bossAbilityTimer -= dt;
+    if (boss.bossAbilityTimer > 0) return;
+
+    // Periodic natural Boss weapon overcharge in addition to stealing track prisms
+    if (boss.weaponActiveTimer <= 0.5 && Math.random() < (p2 ? 0.6 : 0.45)) {
+      boss.weaponActiveTimer = Math.max(boss.weaponActiveTimer, p2 ? 4.8 : 3.8);
+      this.addFloatingText(boss.x, boss.y, boss.z + 16, '王牌武装充能!', boss.accent, 1.0);
+    }
+
+    // Start 1.05s Skill Telegraph so player can read & dodge!
+    boss.bossTelegraphTimer = 1.05;
+    if (boss.bossId === 'neon_phantom') {
+      boss.bossTelegraphLabel = p2 ? '⚡ 相位闪现弹幕蓄力！' : '💠 高能等离子扇射蓄力！';
+    } else if (boss.bossId === 'crimson_tyrant') {
+      boss.bossTelegraphLabel = p2 ? '🔥 熔核迫击风暴蓄力！' : '💣 烈焰爆雷投掷预警！';
+    } else {
+      boss.bossTelegraphLabel = p2 ? '🌩️ 轨道雷暴矩阵锁定！' : '🌩️ 轨道雷击预警！';
+    }
+    this.spawnShockwave(boss.x, boss.y, boss.z, 130, boss.accent, 0.4);
+    this.addFloatingText(boss.x, boss.y, boss.z + 22, '⚠️ 大招蓄力!', '#ffe64d', 1.2);
+    sound.playUiClick(true);
   }
 
   private integrateCarPhysics(car: CarEntity, dt: number) {
@@ -2261,11 +2437,15 @@ export class RaceEngine {
           : null;
 
     let amount = rawAmount;
+    const isBossBreakHit = target.isBoss && target.bossOverheatTimer > 0 && !!attacker?.isPlayer;
     if (attacker && !attacker.isPlayer && !target.isPlayer) {
       amount *= 0.25;
     }
     if (target.shockedTimer > 0 && attacker?.isPlayer && this.hasChip('static_vuln')) {
       amount *= 1.3;
+    }
+    if (isBossBreakHit) {
+      amount *= 1.4;
     }
     amount *= 1 - target.armorDr;
     // Do NOT clamp fractional per-frame DoT up to 1.0 (fixes 60–144 FPS fire-patch melt!)
@@ -2328,18 +2508,19 @@ export class RaceEngine {
       target.shockedTimer = Math.max(target.shockedTimer, 3.0);
     }
 
-    // Rival / Boss Emergency Energy Shield below 60% HP prevents instant burst deletion
+    // Rival / Boss Emergency Energy Shield below 60% HP (disabled during Boss Overheat Break!)
     if (
       !target.isPlayer &&
       target.alive &&
       target.hp > 0 &&
       target.hp < target.maxHp * 0.6 &&
       target.shield <= 0 &&
-      target.aiShieldCooldown <= 0
+      target.aiShieldCooldown <= 0 &&
+      target.bossOverheatTimer <= 0
     ) {
-      target.shield = target.isBoss ? 110 : target.isElite ? 75 : 55;
+      target.shield = target.isBoss ? 80 : target.isElite ? 70 : 55;
       target.shieldTimer = 3.2;
-      target.aiShieldCooldown = 14;
+      target.aiShieldCooldown = 15;
       if (Math.hypot(target.x - this.player.x, target.y - this.player.y) < 520 || target.isBoss) {
         sound.playShieldUp();
         this.spawnShockwave(target.x, target.y, target.z, 55, '#00f0ff', 0.3);
@@ -2357,14 +2538,14 @@ export class RaceEngine {
       }
     }
 
-    if (!target.isPlayer && attacker?.isPlayer && amount >= 6) {
+    if (!target.isPlayer && attacker?.isPlayer && (amount >= 6 || isBossBreakHit)) {
       this.addFloatingText(
         target.x + (Math.random() - 0.5) * 18,
         target.y + (Math.random() - 0.5) * 18,
-        target.z + 12,
-        `-${Math.round(amount)}`,
-        color,
-        amount > 24 ? 1.15 : 0.9,
+        target.z + 14,
+        isBossBreakHit ? `💥 破防 -${Math.round(amount)}` : `-${Math.round(amount)}`,
+        isBossBreakHit ? '#ffe64d' : color,
+        isBossBreakHit ? 1.22 : amount > 24 ? 1.15 : 0.9,
       );
     }
 

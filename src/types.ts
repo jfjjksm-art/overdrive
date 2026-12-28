@@ -437,6 +437,9 @@ export interface CarEntity {
   aiSkillTimer: number;
   bossPhase2: boolean;
   bossAbilityTimer: number;
+  bossTelegraphTimer: number;
+  bossTelegraphLabel: string;
+  bossOverheatTimer: number;
   overtakenIds: Set<string>;
 }
 

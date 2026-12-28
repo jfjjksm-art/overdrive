@@ -424,7 +424,7 @@ export function generateTrack(
   // Placed cleanly starting past Turn 1 so start-line traffic spreads out before weapon fights begin.
   const weaponPods: WeaponPod[] = [];
   let podId = 1;
-  const rowCount = 8;
+  const rowCount = isBoss ? 10 : 8;
   for (let r = 0; r < rowCount; r++) {
     const idx = Math.floor(((r + 0.32) / rowCount) * (N - 22) + 18) % N;
     const pt = points[idx];
@@ -443,10 +443,10 @@ export function generateTrack(
     }
   }
 
-  // Random Trackside Green-Cross Repair Orbs (4 spaced along the track for active sustain!)
+  // Random Trackside Green-Cross Repair Orbs (4 regular, 5 on Boss tracks for 3-lap sustain!)
   const repairPods: RepairPod[] = [];
   let repairId = 1;
-  const repairCount = 4;
+  const repairCount = isBoss ? 5 : 4;
   for (let r = 0; r < repairCount; r++) {
     const baseFrac = (r + 0.25 + rng() * 0.55) / repairCount;
     const idx = Math.floor(14 + baseFrac * (N - 26)) % N;

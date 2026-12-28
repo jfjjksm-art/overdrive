@@ -44,6 +44,8 @@ interface CarRig {
   shadowDecal: THREE.Mesh;
   shieldMesh: THREE.Mesh;
   auraRing: THREE.Mesh;
+  bossBeacon?: THREE.Mesh;
+  bossCrown?: THREE.Mesh;
   bodyMat: THREE.MeshPhysicalMaterial;
   trimMat: THREE.MeshBasicMaterial;
   baseColor: THREE.Color;
@@ -1745,21 +1747,52 @@ export class RaceRenderer {
     shieldMesh.visible = false;
     bodyPivot.add(shieldMesh);
 
-    // Boss Phase 2 Aura Ring
+    // Boss Permanent Aura Ring (pulses brighter in Phase 2, glows amber-gold during Overheat Break!)
     const auraRing = new THREE.Mesh(
-      new THREE.RingGeometry(24, 29, 24),
+      new THREE.RingGeometry(24, 30, 24),
       new THREE.MeshBasicMaterial({
         color: baseColor.clone().multiplyScalar(1.3),
         side: THREE.DoubleSide,
         transparent: true,
-        opacity: 0.78,
+        opacity: 0.72,
         depthWrite: false,
       }),
     );
     auraRing.rotation.x = -Math.PI / 2;
     auraRing.position.y = 1.6;
-    auraRing.visible = false;
+    auraRing.visible = car.isBoss;
     bodyPivot.add(auraRing);
+
+    // Boss Sky Beacon Pillar & Floating Cyber Crown Halo (attached to upright root so visible over hills/bends!)
+    let bossBeacon: THREE.Mesh | undefined;
+    let bossCrown: THREE.Mesh | undefined;
+    if (car.isBoss) {
+      bossBeacon = new THREE.Mesh(
+        new THREE.CylinderGeometry(1.6, 5.6, 220, 12, 1, true),
+        new THREE.MeshBasicMaterial({
+          color: baseColor.clone().multiplyScalar(1.45),
+          transparent: true,
+          opacity: 0.24,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+          blending: THREE.AdditiveBlending,
+        }),
+      );
+      bossBeacon.position.y = 112;
+      root.add(bossBeacon);
+
+      bossCrown = new THREE.Mesh(
+        new THREE.TorusGeometry(9.5, 1.35, 8, 6),
+        new THREE.MeshBasicMaterial({
+          color: accentColor.clone().multiplyScalar(1.5),
+          transparent: true,
+          opacity: 0.92,
+        }),
+      );
+      bossCrown.rotation.x = Math.PI / 2;
+      bossCrown.position.y = 28;
+      root.add(bossCrown);
+    }
 
     // Grounded Contact Shadow Decal directly on the road!
     const shadowDecal = new THREE.Mesh(
@@ -1795,6 +1828,8 @@ export class RaceRenderer {
       shadowDecal,
       shieldMesh,
       auraRing,
+      bossBeacon,
+      bossCrown,
       bodyMat,
       trimMat: new THREE.MeshBasicMaterial({ color: baseColor }),
       baseColor: paintColor,
@@ -2261,9 +2296,59 @@ export class RaceRenderer {
 
       rig.shieldMesh.visible = car.shieldTimer > 0;
       if (car.shieldTimer > 0) rig.shieldMesh.rotation.y += dt * 3;
-      rig.auraRing.visible = car.isBoss && car.bossPhase2;
-      if (rig.auraRing.visible) {
-        rig.auraRing.scale.setScalar(1 + Math.sin(engine.raceTime * 10) * 0.12);
+      if (car.isBoss) {
+        const isOverheat = car.bossOverheatTimer > 0;
+        const isTelegraph = car.bossTelegraphTimer > 0;
+        const t = engine.raceTime;
+        const auraMat = rig.auraRing.material as THREE.MeshBasicMaterial;
+        rig.auraRing.visible = true;
+        if (isOverheat) {
+          auraMat.color.setHex(0xffe64d).multiplyScalar(1.45);
+          auraMat.opacity = 0.58 + Math.sin(t * 24) * 0.25;
+          rig.auraRing.scale.setScalar(1.12 + Math.sin(t * 16) * 0.14);
+        } else if (isTelegraph) {
+          auraMat.color.set(car.accent).multiplyScalar(1.7);
+          auraMat.opacity = 0.85;
+          rig.auraRing.scale.setScalar(1.22 + Math.sin(t * 28) * 0.22);
+        } else {
+          auraMat.color.copy(rig.baseColor).multiplyScalar(car.bossPhase2 ? 1.55 : 1.25);
+          auraMat.opacity = car.bossPhase2 ? 0.78 : 0.48;
+          rig.auraRing.scale.setScalar(1 + Math.sin(t * (car.bossPhase2 ? 10 : 5)) * 0.1);
+        }
+
+        if (rig.bossBeacon) {
+          const bMat = rig.bossBeacon.material as THREE.MeshBasicMaterial;
+          if (isOverheat) {
+            bMat.color.setHex(0xffe64d).multiplyScalar(1.5);
+            bMat.opacity = 0.28 + Math.sin(t * 20) * 0.12;
+          } else if (isTelegraph) {
+            bMat.color.set(car.accent).multiplyScalar(1.8);
+            bMat.opacity = 0.42 + Math.sin(t * 26) * 0.12;
+          } else {
+            bMat.color.copy(rig.baseColor).multiplyScalar(car.bossPhase2 ? 1.6 : 1.3);
+            bMat.opacity = car.bossPhase2 ? 0.28 : 0.2;
+          }
+          rig.bossBeacon.scale.set(
+            isTelegraph ? 1.45 : 1.0,
+            1.0,
+            isTelegraph ? 1.45 : 1.0,
+          );
+        }
+
+        if (rig.bossCrown) {
+          rig.bossCrown.rotation.z = t * (isOverheat ? 6.5 : isTelegraph ? 8.5 : 2.8);
+          rig.bossCrown.position.y = 28 + Math.sin(t * 4.5) * 2.5;
+          const cMat = rig.bossCrown.material as THREE.MeshBasicMaterial;
+          if (isOverheat) {
+            cMat.color.setHex(0xffe64d).multiplyScalar(1.7);
+          } else if (isTelegraph) {
+            cMat.color.setHex(0xff2a5f).multiplyScalar(1.8);
+          } else {
+            cMat.color.set(car.accent).multiplyScalar(1.45);
+          }
+        }
+      } else {
+        rig.auraRing.visible = false;
       }
     }
 
@@ -2619,27 +2704,109 @@ export class RaceRenderer {
       }
     }
 
-    // 3D-Projected Enemy HP Bars & Target Lock-On Reticle
+    if (engine.playerBossSlipstream && !p.isNitro && p.driftBoostTimer <= 0) {
+      this.drawSpeedLines(ctx, w, h, '#38bdf8', engine.raceTime);
+    }
+
+    // 3D-Projected Enemy HP Bars, Target Lock-On Reticle & Always-On Boss Tracker
     for (const car of engine.cars) {
       if (car.isPlayer || !car.alive) continue;
       const dist = Math.hypot(car.x - p.x, car.y - p.y);
-      if (dist > 950) continue;
+      if (!car.isBoss && dist > 950) continue;
 
       const scr = this.projectWorld(car.x, car.y, car.z + 25, w, h);
+      const onScreen =
+        scr.visible && scr.x >= 44 && scr.x <= w - 44 && scr.y >= 52 && scr.y <= h - 52;
+
+      if (car.isBoss && !onScreen) {
+        // Bulletproof camera-local-space offscreen directional Boss tracker pill!
+        const camLocal = this.tmpV1
+          .set(car.x, car.z + 25, car.y)
+          .applyMatrix4(this.camera.matrixWorldInverse);
+        let vx = camLocal.x;
+        let vy = -camLocal.y;
+        if (camLocal.z >= 0) {
+          // Behind camera: push toward lower/side edge so player knows Boss is behind or beside
+          vy = Math.max(vy, 45);
+        }
+        const vLen = Math.hypot(vx, vy) || 1;
+        vx /= vLen;
+        vy /= vLen;
+        const halfW = w * 0.5 - 92;
+        const halfH = h * 0.5 - 108;
+        const scaleEdge = Math.min(
+          halfW / Math.max(0.001, Math.abs(vx)),
+          halfH / Math.max(0.001, Math.abs(vy)),
+        );
+        const ex = Math.max(92, Math.min(w - 92, w * 0.5 + vx * scaleEdge));
+        const ey = Math.max(108, Math.min(h - 118, h * 0.5 + vy * scaleEdge));
+        const ang = Math.atan2(vy, vx);
+        const gapM = engine.bossGapMeters;
+        const gapText =
+          gapM > 4 ? `前方 ${gapM}M` : gapM < -4 ? `后方 ${Math.abs(gapM)}M` : `${Math.round(dist / 10)}M`;
+        const isBreak = car.bossOverheatTimer > 0;
+        const isTele = car.bossTelegraphTimer > 0;
+        const accent = isBreak ? '#ffe64d' : isTele ? '#ff2a5f' : car.color;
+        const tagText = isBreak
+          ? `💥 ${car.name} 破防 · ${gapText}`
+          : isTele
+            ? `⚠️ ${car.name} 蓄力 · ${gapText}`
+            : `👑 ${car.name} · ${gapText}`;
+
+        ctx.save();
+        ctx.translate(ex, ey);
+        // Directional chevron pointing straight toward Boss
+        ctx.save();
+        ctx.rotate(ang);
+        ctx.fillStyle = accent;
+        ctx.beginPath();
+        ctx.moveTo(22, 0);
+        ctx.lineTo(10, -7);
+        ctx.lineTo(10, 7);
+        ctx.closePath();
+        ctx.fill();
+        ctx.restore();
+
+        ctx.font = '800 11px "Segoe UI", system-ui, sans-serif';
+        const tw = ctx.measureText(tagText).width;
+        const pw = tw + 16;
+        const ph = 22;
+        ctx.fillStyle = 'rgba(7, 11, 24, 0.88)';
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.roundRect(-pw * 0.5, -ph * 0.5, pw, ph, 11);
+        ctx.fill();
+        ctx.stroke();
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillText(tagText, 0, 0.5);
+        ctx.restore();
+        continue;
+      }
+
       if (!scr.visible || scr.x < -60 || scr.x > w + 60 || scr.y < -60 || scr.y > h + 60) continue;
 
       const isLocked = p.lockedTargetId === car.id;
       const playerArmed = p.weaponActiveTimer > 0 && engine.raceTime >= 4.0;
-      const barW = car.isBoss ? 72 : 48;
-      const barH = car.isBoss ? 6 : 4.5;
+      const barW = car.isBoss ? 82 : 48;
+      const barH = car.isBoss ? 6.5 : 4.5;
       const hpRatio = Math.max(0, car.hp / car.maxHp);
       ctx.fillStyle = 'rgba(5, 8, 18, 0.85)';
       ctx.fillRect(scr.x - barW * 0.5, scr.y - 16, barW, barH);
-      ctx.fillStyle = car.isBoss ? car.color : hpRatio > 0.4 ? '#ff3b7f' : '#ff9500';
+      ctx.fillStyle =
+        car.isBoss && car.bossOverheatTimer > 0
+          ? '#ffe64d'
+          : car.isBoss
+            ? car.color
+            : hpRatio > 0.4
+              ? '#ff3b7f'
+              : '#ff9500';
       ctx.fillRect(scr.x - barW * 0.5, scr.y - 16, barW * hpRatio, barH);
 
       if (car.shield > 0) {
-        const shieldMax = car.isBoss ? 110 : car.isElite ? 75 : 55;
+        const shieldMax = car.isBoss ? 80 : car.isElite ? 70 : 55;
         const shRatio = Math.max(0, Math.min(1, car.shield / shieldMax));
         ctx.fillStyle = 'rgba(0, 240, 255, 0.25)';
         ctx.fillRect(scr.x - barW * 0.5, scr.y - 21, barW, 3.5);
@@ -2648,13 +2815,40 @@ export class RaceRenderer {
       }
 
       if (car.isBoss || car.isElite || isLocked) {
-        const nameY = car.shield > 0 ? scr.y - 25 : scr.y - 20;
-        ctx.font = '800 11px "Segoe UI", system-ui, sans-serif';
+        const nameY = car.shield > 0 ? scr.y - 26 : scr.y - 21;
+        const label = car.isBoss ? `👑 ${car.name} · ${Math.round(dist / 10)}M` : car.name;
+        ctx.font = car.isBoss
+          ? '900 12px "Segoe UI", system-ui, sans-serif'
+          : '800 11px "Segoe UI", system-ui, sans-serif';
         ctx.textAlign = 'center';
         ctx.fillStyle = '#050814';
-        ctx.fillText(car.name, scr.x + 1, nameY + 1);
+        ctx.fillText(label, scr.x + 1, nameY + 1);
         ctx.fillStyle = isLocked ? (playerArmed ? '#ff2a78' : '#e2e8f0') : car.color;
-        ctx.fillText(car.name, scr.x, nameY);
+        ctx.fillText(label, scr.x, nameY);
+
+        if (car.isBoss && (car.bossOverheatTimer > 0 || car.bossTelegraphTimer > 0)) {
+          const badgeTxt =
+            car.bossOverheatTimer > 0
+              ? `💥 过热破防 +40% 伤 (${car.bossOverheatTimer.toFixed(1)}s)`
+              : `⚠️ ${car.bossTelegraphLabel || '大招蓄力！'}`;
+          const badgeCol = car.bossOverheatTimer > 0 ? '#ffe64d' : '#ff2a5f';
+          ctx.save();
+          ctx.font = '800 11px "Segoe UI", system-ui, sans-serif';
+          const bw = ctx.measureText(badgeTxt).width + 14;
+          const by = nameY - 20;
+          ctx.fillStyle = 'rgba(8, 12, 24, 0.88)';
+          ctx.strokeStyle = badgeCol;
+          ctx.lineWidth = 1.5;
+          ctx.beginPath();
+          ctx.roundRect(scr.x - bw * 0.5, by - 10, bw, 20, 10);
+          ctx.fill();
+          ctx.stroke();
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = badgeCol;
+          ctx.fillText(badgeTxt, scr.x, by + 0.5);
+          ctx.restore();
+        }
       }
 
       if (isLocked) {
@@ -2894,7 +3088,7 @@ export class RaceRenderer {
     const ry = fx;
 
     for (const car of engine.cars) {
-      if (car.isPlayer || !car.alive) continue;
+      if (car.isPlayer || car.isBoss || !car.alive) continue;
       const dx = car.x - p.x;
       const dy = car.y - p.y;
       const dist = Math.hypot(dx, dy);
@@ -2909,7 +3103,7 @@ export class RaceRenderer {
 
       ctx.save();
       ctx.translate(ix, iy);
-      ctx.fillStyle = car.isBoss ? '#ff2a5f' : '#ff6b2b';
+      ctx.fillStyle = '#ff6b2b';
       ctx.globalAlpha = 0.6 + urgency * 0.4;
       ctx.beginPath();
       ctx.moveTo(0, 12);
@@ -2943,7 +3137,11 @@ export class RaceRenderer {
     grad.addColorStop(0, 'rgba(0,0,0,0)');
     grad.addColorStop(
       1,
-      color === '#00f0ff' ? 'rgba(0, 240, 255, 0.22)' : 'rgba(255, 230, 77, 0.2)',
+      color === '#00f0ff'
+        ? 'rgba(0, 240, 255, 0.22)'
+        : color === '#38bdf8'
+          ? 'rgba(56, 189, 248, 0.16)'
+          : 'rgba(255, 230, 77, 0.2)',
     );
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, w, h);
