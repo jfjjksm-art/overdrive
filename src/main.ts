@@ -1,6 +1,7 @@
 import './styles.css';
 import { computePlayerStats, getPartDef } from './data/content';
 import { sound } from './game/audio';
+import { gamepad } from './game/gamepad';
 import { InputState, RaceEngine } from './game/raceEngine';
 import { RaceRenderer } from './game/renderer';
 import {
@@ -42,6 +43,8 @@ class OverdriveApp {
   private overlayCanvas: HTMLCanvasElement;
   private hudLayer: HTMLElement;
   private uiLayer: HTMLElement;
+  private gamepadToast: HTMLElement;
+  private gamepadToastTimer: number | null = null;
   private renderer: RaceRenderer;
 
   private meta: MetaSave;
@@ -77,20 +80,52 @@ class OverdriveApp {
     this.overlayCanvas = document.getElementById('overlay-canvas') as HTMLCanvasElement;
     this.hudLayer = document.getElementById('hud-layer') as HTMLElement;
     this.uiLayer = document.getElementById('ui-layer') as HTMLElement;
+    this.gamepadToast = document.createElement('div');
+    this.gamepadToast.className = 'gamepad-toast hidden';
+    document.body.appendChild(this.gamepadToast);
     this.renderer = new RaceRenderer(this.canvas, this.overlayCanvas);
 
     this.meta = loadMetaSave();
     sound.setMuted(this.meta.muted);
+
+    gamepad.onConnectionChange((connected, prompts) => {
+      this.showGamepadToast(
+        connected
+          ? `🎮 ${prompts.familyLabel}已连接 · ${prompts.gas} 油门 / ${prompts.drift} 跳漂 / ${prompts.nitro} 氮气`
+          : '🎮 手柄已断开 · 已切换回键盘鼠标操控',
+        connected,
+      );
+      if (this.screen !== 'race') {
+        this.rerenderCurrentUi();
+      }
+    });
 
     this.bindGlobalEvents();
     this.showTitle();
     requestAnimationFrame((t) => this.loop(t));
   }
 
+  private showGamepadToast(message: string, connected: boolean) {
+    this.gamepadToast.textContent = message;
+    this.gamepadToast.className = `gamepad-toast ${connected ? 'connected' : 'disconnected'}`;
+    if (this.gamepadToastTimer !== null) {
+      window.clearTimeout(this.gamepadToastTimer);
+    }
+    this.gamepadToastTimer = window.setTimeout(() => {
+      this.gamepadToast.classList.add('hidden');
+      this.gamepadToastTimer = null;
+    }, 3400);
+  }
+
   private bindGlobalEvents() {
     window.addEventListener('resize', () => this.renderer.resize());
+    window.addEventListener('pointerdown', () => {
+      gamepad.notifyKeyboardOrMouseActivity();
+      sound.unlock();
+    });
 
     window.addEventListener('keydown', (e) => {
+      gamepad.notifyKeyboardOrMouseActivity();
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
         if (this.screen === 'race') e.preventDefault();
       }
@@ -543,7 +578,32 @@ class OverdriveApp {
     this.lastFrameTime = now;
 
     if (this.screen === 'race' && this.engine) {
-      this.engine.update(dt, this.input);
+      if (this.engine.paused) {
+        gamepad.pollMenu(dt, this.uiLayer, {
+          isPausedRace: true,
+          onTogglePause: () => this.togglePause(),
+        });
+      } else {
+        const gp = gamepad.pollRace();
+        if (gp.pauseJustPressed && !this.engine.finished) {
+          this.togglePause();
+        }
+        const mergedInput: InputState = gp.connected
+          ? {
+              up: this.input.up,
+              down: this.input.down,
+              left: this.input.left,
+              right: this.input.right,
+              steerAxis: gp.steerAxis,
+              throttleAxis: gp.throttleAxis,
+              drift: this.input.drift || gp.drift,
+              nitro: this.input.nitro || gp.nitro,
+              skill: this.input.skill || gp.skill,
+              reset: this.input.reset || gp.reset,
+            }
+          : this.input;
+        this.engine.update(dt, mergedInput);
+      }
       this.renderer.renderRace(this.engine, dt);
       updateRaceHud(
         this.hudLayer,
@@ -556,6 +616,7 @@ class OverdriveApp {
         this.showDebrief();
       }
     } else {
+      gamepad.pollMenu(dt, this.uiLayer);
       this.attractTime += dt;
       this.renderer.renderBackgroundAttract(this.attractTime);
     }

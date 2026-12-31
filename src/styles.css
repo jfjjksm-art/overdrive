@@ -1797,5 +1797,61 @@ html, body {
   text-align: center;
 }
 
+/* Gamepad Menu Spatial Focus & Connection Toast */
+.gp-focus {
+  outline: 2.5px solid #00f5ff !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(0, 245, 255, 0.24), 0 0 22px rgba(0, 245, 255, 0.48) !important;
+  border-color: #00f5ff !important;
+  position: relative;
+  z-index: 6;
+}
+
+.gamepad-toast {
+  position: fixed;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 120;
+  padding: 8px 18px;
+  border-radius: 99px;
+  font-size: 0.82rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  backdrop-filter: blur(10px);
+  pointer-events: none;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+  white-space: nowrap;
+  max-width: 92vw;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.gamepad-toast.connected {
+  background: rgba(8, 34, 48, 0.94);
+  border: 1.5px solid rgba(0, 245, 255, 0.85);
+  color: #cffafe;
+}
+
+.gamepad-toast.disconnected {
+  background: rgba(34, 18, 22, 0.92);
+  border: 1.5px solid rgba(255, 149, 0, 0.72);
+  color: #fed7aa;
+}
+
+.gamepad-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 99px;
+  font-size: 0.75rem;
+  font-weight: 800;
+  background: rgba(0, 245, 255, 0.14);
+  border: 1px solid rgba(0, 245, 255, 0.55);
+  color: #67e8f9;
+}
+
+
 
 

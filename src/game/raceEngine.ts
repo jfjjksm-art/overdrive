@@ -30,6 +30,7 @@ import {
   WeaponKind,
 } from '../types';
 import { sound } from './audio';
+import { gamepad } from './gamepad';
 import {
   generateTrack,
   getBankedHeight,
@@ -43,6 +44,8 @@ export interface InputState {
   down: boolean;
   left: boolean;
   right: boolean;
+  steerAxis?: number;
+  throttleAxis?: number;
   drift: boolean;
   nitro: boolean;
   skill: boolean;
@@ -851,8 +854,22 @@ export class RaceEngine {
   }
 
   private updatePlayerControl(car: CarEntity, input: InputState, dt: number) {
-    const steerInput = (input.right ? 1 : 0) - (input.left ? 1 : 0);
-    const throttle = input.up ? 1 : input.down ? -0.55 : 0;
+    const digitalSteer = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+    const analogSteer = input.steerAxis ?? 0;
+    const steerInput = Math.max(
+      -1,
+      Math.min(1, Math.abs(digitalSteer) >= Math.abs(analogSteer) ? digitalSteer : analogSteer),
+    );
+
+    const digitalThrottle = input.up ? 1 : input.down ? -0.55 : 0;
+    const analogThrottle = input.throttleAxis ?? 0;
+    const throttle = Math.max(
+      -0.55,
+      Math.min(
+        1,
+        Math.abs(digitalThrottle) >= Math.abs(analogThrottle) ? digitalThrottle : analogThrottle,
+      ),
+    );
 
     // Optional instant track-alignment recovery [R]
     if (input.reset && !this.resetWasPressed) {
@@ -875,16 +892,17 @@ export class RaceEngine {
     // Smooth visual steer for front wheels & body lean
     car.steerVisual += (steerInput - car.steerVisual) * Math.min(1, dt * 12);
 
-    // Active Skill [E]
+    // Active Skill [E] / [LB/Y]
     if (input.skill && !this.skillWasPressed && car.skillCooldown <= 0) {
       this.activatePlayerSkill(car);
     }
     this.skillWasPressed = input.skill;
 
-    // Nitro [Shift]
+    // Nitro [Shift] / [B/X]
     const wantsNitro = input.nitro && (car.nitro > 4 || car.overclockTimer > 0);
     if (wantsNitro && !this.nitroWasPressed) {
       sound.playBoost(1.0);
+      gamepad.rumbleBoost(1);
       if (this.hasChip('nitro_discharge')) {
         this.spawnShockwave(car.x, car.y, car.z, 175, '#00f0ff', 0.35);
         for (const other of this.cars) {
@@ -940,6 +958,7 @@ export class RaceEngine {
         car.trickDone = true;
         car.trickSpin = Math.PI * 2;
         sound.playTrick();
+        gamepad.rumbleBoost(2);
         this.spawnParticles(car.x, car.y, car.z, 18, '#ffe64d', 80, 260, 4.5, 0.45);
         this.addFloatingText(car.x, car.y, car.z, 'AIR TRICK!', '#ffe64d', 1.25);
       } else if (!car.airborne) {
@@ -951,11 +970,11 @@ export class RaceEngine {
       }
     }
 
-    // Engage locked drift if Space is held while steering at speed
+    // Engage locked drift if Space / RB / A is held while steering at speed
     if (input.drift && car.speed > 170) {
-      if (!car.isDrifting && steerInput !== 0) {
+      if (!car.isDrifting && Math.abs(steerInput) > 0.2) {
         car.isDrifting = true;
-        car.driftDir = steerInput; // LOCKED direction (-1 Left or +1 Right)
+        car.driftDir = Math.sign(steerInput); // LOCKED direction (-1 Left or +1 Right)
         car.driftTime = 0;
         car.driftCharge = 0;
         car.driftTier = 0;
@@ -965,9 +984,9 @@ export class RaceEngine {
 
       if (car.isDrifting) {
         car.driftTime += dt;
-        // Steering INTO the drift charges mini-turbo faster (classic Mario Kart skill expression!)
-        const inputChargeBonus =
-          steerInput === car.driftDir ? 1.38 : steerInput === -car.driftDir ? 0.58 : 0.98;
+        // Steering INTO the drift charges mini-turbo faster (continuous analog + digital!)
+        const intoDrift = steerInput * car.driftDir; // -1 counter-steer .. +1 tight apex
+        const inputChargeBonus = 0.98 + intoDrift * 0.4;
         const chargeSpeed =
           (this.run.chassisId === 'phantom_blade' ? 1.3 : 1.0) *
           (this.hasChip('perpetual_slide') ? 1.3 : 1.0) *
@@ -981,6 +1000,7 @@ export class RaceEngine {
 
         if (car.driftTier > prevTier) {
           sound.playUiClick(car.driftTier >= 2);
+          gamepad.rumble(0.12 + car.driftTier * 0.06, 0.26, 55);
         }
 
         // Charge nitro while drifting
@@ -1056,6 +1076,7 @@ export class RaceEngine {
           car.weaponActiveTimer = Math.min(car.weaponMaxActive, car.weaponActiveTimer + 3.0);
         }
         sound.playBoost(1 + tier * 0.16);
+        gamepad.rumbleBoost(tier);
         this.shakeAmount = Math.max(this.shakeAmount, 3 + tier * 2);
         this.spawnParticles(
           car.x,
@@ -1112,18 +1133,15 @@ export class RaceEngine {
     const baseTurn = car.turnRate * speedFactor;
 
     if (car.isDrifting) {
-      // Mario Kart Locked Drift Curve: tighten inner apex OR widen outer arc, NEVER spin out!
-      let curveFactor = 0.56; // neutral sweeping drift arc
-      if (steerInput === car.driftDir) {
-        curveFactor = 1.04; // tight inner hairpin cut without over-rotating!
-      } else if (steerInput === -car.driftDir) {
-        curveFactor = 0.14; // wide outer-line counter-steer!
-      }
+      // Mario Kart Locked Drift Curve (continuous analog + exact digital match!)
+      const intoDrift = steerInput * car.driftDir; // -1 wide outer .. +1 tight inner apex
+      const curveFactor =
+        intoDrift >= 0 ? 0.56 + intoDrift * 0.48 : 0.56 + intoDrift * 0.42;
       car.angVel = car.driftDir * baseTurn * curveFactor;
 
       const targetSlip =
         car.driftDir *
-        (0.28 + (steerInput === car.driftDir ? 0.12 : steerInput === -car.driftDir ? -0.09 : 0));
+        (0.28 + (intoDrift >= 0 ? intoDrift * 0.12 : intoDrift * 0.09));
       car.visualSlipAngle += (targetSlip - car.visualSlipAngle) * Math.min(1, dt * 11);
     } else {
       car.angVel = steerInput * baseTurn * (car.airborne ? 0.55 : 1.0);
@@ -1215,6 +1233,7 @@ export class RaceEngine {
     const chassis = getChassisDef(this.run.chassisId);
     car.skillCooldown = car.skillMaxCooldown;
     sound.playSkill();
+    gamepad.rumbleSkill();
     this.shakeAmount = Math.max(this.shakeAmount, 7);
 
     if (chassis.skillId === 'phase_dash') {
@@ -1751,6 +1770,7 @@ export class RaceEngine {
           this.spawnParticles(car.x, car.y, car.z + 6, 12, '#ffaa00', 70, 230, 3.5, 0.35);
           if (car.isPlayer) {
             sound.playImpact(vOut > 200);
+            gamepad.rumbleBump();
             this.shakeAmount = Math.max(this.shakeAmount, Math.min(8, vOut * 0.025));
             if (hasSlingshot) {
               car.nitro = Math.min(car.nitroCap, car.nitro + 18);
@@ -2372,6 +2392,7 @@ export class RaceEngine {
 
     if (this.playerHitSfxCooldown <= 0) {
       sound.playPlayerHit(severity);
+      gamepad.rumbleHit(amount);
       this.playerHitSfxCooldown = fromDot ? 0.22 : 0.11;
     }
 
@@ -2461,6 +2482,7 @@ export class RaceEngine {
         if (!isDot && absorbed >= 1) {
           if (this.playerHitSfxCooldown <= 0) {
             sound.playShieldHit();
+            gamepad.rumbleShield();
             this.playerHitSfxCooldown = 0.1;
           }
           this.pushDamageFeed('shield', absorbed, '护盾吸收', '🛡️', '#00f0ff');
@@ -2600,6 +2622,7 @@ export class RaceEngine {
 
       sound.playSkill();
       sound.playShieldUp();
+      gamepad.rumbleSkill();
       this.timeScale = 0.35;
       this.slowMoTimer = 0.24;
       this.shakeAmount = 14;
@@ -2617,6 +2640,7 @@ export class RaceEngine {
     victim.alive = false;
     victim.hp = 0;
     sound.playExplosion();
+    gamepad.rumbleExplosion();
     this.shakeAmount = 18;
     this.spawnExplosionBlast(victim.x, victim.y, victim.z, 64, '#ff4500', 0.56);
     this.spawnParticles(victim.x, victim.y, victim.z + 10, 46, victim.color, 60, 420, 6, 0.75);
@@ -2700,7 +2724,9 @@ export class RaceEngine {
           car.nitro = Math.min(car.nitroCap, car.nitro + 12);
           if (car.isPlayer) {
             sound.playBoost(1.15);
-            this.addFloatingText(car.x, car.y, car.z + 18, '飞跃跳台! 按 Space 特技!', '#00f0ff', 1.05);
+            gamepad.rumbleBoost(1);
+            const trickKey = gamepad.isGamepadMode ? gamepad.prompts.drift : 'Space';
+            this.addFloatingText(car.x, car.y, car.z + 18, `飞跃跳台! 按 ${trickKey} 特技!`, '#00f0ff', 1.05);
           }
         }
       }
@@ -2717,6 +2743,7 @@ export class RaceEngine {
           if (car.isPlayer && car.driftBoostTimer <= 0) {
             car.driftBoostTimer = 0.55;
             sound.playBoost(1.22);
+            gamepad.rumbleBoost(1);
           }
         }
       }
@@ -2804,6 +2831,7 @@ export class RaceEngine {
           this.spawnParticles(rp.x, rp.y, rp.z + 10, 20, '#39ff9e', 60, 210, 4.2, 0.45);
           this.addFloatingText(this.player.x, this.player.y, this.player.z + 18, `+${actual} HP ✚`, '#39ff9e', 1.25);
           sound.playBoost(1.35);
+          gamepad.rumble(0.1, 0.38, 95);
         } else {
           this.player.nitro = Math.min(this.player.nitroCap, this.player.nitro + 25);
           this.spawnShockwave(rp.x, rp.y, rp.z, 64, '#00f5ff', 0.3);
@@ -2837,6 +2865,7 @@ export class RaceEngine {
             sound.playExplosion();
           }
           if (car.isPlayer) {
+            gamepad.rumbleExplosion();
             this.shakeAmount = Math.max(this.shakeAmount, 15);
             this.addFloatingText(car.x, car.y, car.z + 22, '💥 地雷爆破!', '#ff4500', 1.25);
           }
@@ -2857,7 +2886,7 @@ export class RaceEngine {
       }
     }
 
-    // Low Laser Tripwire Gates (press Space to hop cleanly over active beams for +12 N2O!)
+    // Low Laser Tripwire Gates (press Space / RB / A to hop cleanly over active beams for +12 N2O!)
     for (const [k, v] of this.laserHitCooldown) {
       if (v - dt <= 0) this.laserHitCooldown.delete(k);
       else this.laserHitCooldown.set(k, v - dt);
@@ -2887,6 +2916,7 @@ export class RaceEngine {
               this.spawnParticles(car.x, car.y, car.z + 4, 14, '#00f5ff', 50, 190, 3.6, 0.35);
               this.addFloatingText(car.x, car.y, car.z + 18, '⚡ 跃过激光! +12 N2O', '#00f5ff', 1.15);
               sound.playBoost(1.25);
+              gamepad.rumbleBoost(1);
             }
           }
           continue;

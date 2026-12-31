@@ -15,6 +15,7 @@ import {
   pickRandomParts,
 } from '../data/content';
 import { sound } from '../game/audio';
+import { gamepad } from '../game/gamepad';
 import { RaceEngine } from '../game/raceEngine';
 import { getSelectableNodeIds } from '../game/tour';
 import {
@@ -99,7 +100,8 @@ export function renderTopBarHtml(run: RunState, muted: boolean, showBuildBtn = t
             : ''
         }
       </div>
-      <div style="display:flex;gap:8px;align-items:center;">
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+        ${gamepad.connected ? `<span class="gamepad-status-badge">🎮 ${gamepad.prompts.familyLabel}</span>` : ''}
         ${showBuildBtn ? `<button class="btn btn-sm" data-action="open-build">车库构筑</button>` : ''}
         <button class="btn btn-sm" data-action="toggle-mute">${muted ? '🔇 已静音' : '🔊 音效开'}</button>
         <button class="btn btn-sm btn-danger" data-action="abandon-run">放弃本局</button>
@@ -172,6 +174,7 @@ export function renderTitleScreen(
         </div>
         <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
           <span class="tag-badge mono" style="background:rgba(255,255,255,0.06);color:#cbd5e1;">胜场 ${meta.totalWins} / 总局数 ${meta.totalRuns}</span>
+          ${gamepad.connected ? `<span class="gamepad-status-badge">🎮 ${gamepad.prompts.familyLabel}已连接</span>` : ''}
           <span class="tag-badge mono" style="background:rgba(255,59,127,0.14);color:#ff6b9d;">累计 KO ${meta.totalKOs}</span>
           ${meta.bestTimeSec !== null ? `<span class="tag-badge mono" style="background:rgba(0,240,255,0.12);color:#00f0ff;">最快通关 ${formatTime(meta.bestTimeSec)}</span>` : ''}
           <button class="btn btn-sm" id="btn-codex">芯片图鉴 (${meta.discoveredChips.length}/${CHIPS.length})</button>
@@ -191,8 +194,8 @@ export function renderTitleScreen(
         </div>
         <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
           <div style="font-size:0.8rem;color:#94a3b8;line-height:1.5;">
-            <div>操控：<span class="mono" style="color:#f8fafc;">WASD / 方向键</span> 驾驶 · <span class="mono" style="color:#00f0ff;">Space</span> 起跳锁向漂移 / 空中特技</div>
-            <div>武装：<span class="mono" style="color:#ffe64d;">Shift</span> 氮气 · <span class="mono" style="color:#ff2a78;">E</span> 技能 · <span class="mono" style="color:#ff5ca8;">拾取赛道菱形充能块</span> 激活前向武装</div>
+            <div>键鼠：<span class="mono" style="color:#f8fafc;">WASD / 方向键</span> 驾驶 · <span class="mono" style="color:#00f0ff;">Space</span> 跳漂/跃激光 · <span class="mono" style="color:#ffe64d;">Shift</span> 氮气 · <span class="mono" style="color:#ff2a78;">E</span> 技能</div>
+            <div>手柄：<span class="mono" style="color:#67e8f9;">左摇杆</span> 转向 · <span class="mono" style="color:#f8fafc;">${gamepad.prompts.gas}/${gamepad.prompts.brake}</span> 油门/刹车 · <span class="mono" style="color:#00f0ff;">${gamepad.prompts.drift}</span> 跳漂 · <span class="mono" style="color:#ffe64d;">${gamepad.prompts.nitro}</span> 氮气 · <span class="mono" style="color:#ff2a78;">${gamepad.prompts.skill}</span> 技能（支持全菜单导航）</div>
           </div>
           <button class="btn btn-primary" id="btn-start-run">启动大奖赛 · OVERDRIVE</button>
         </div>
@@ -1170,10 +1173,13 @@ export function updateRaceHud(
         })()
       : '';
 
+  const gpMode = gamepad.isGamepadMode;
+  const gpPrompts = gamepad.prompts;
+  const skillKey = gpMode ? gpPrompts.skill : 'E';
   const skillReady = p.skillCooldown <= 0;
   const skillHtml = skillReady
-    ? `<span class="skill-badge">[E] ${chassis.skillName} 就绪</span>`
-    : `<span class="skill-badge cooling">[E] ${p.skillCooldown.toFixed(1)}s</span>`;
+    ? `<span class="skill-badge">[${skillKey}] ${chassis.skillName} 就绪</span>`
+    : `<span class="skill-badge cooling">[${skillKey}] ${p.skillCooldown.toFixed(1)}s</span>`;
 
   if (!hudEl.dataset.raceInit) {
     hudEl.dataset.raceInit = '1';
@@ -1221,9 +1227,9 @@ export function updateRaceHud(
         </div>
         <div class="hud-controls-row">
           <div id="hud-skill-wrap"></div>
-          <span class="mono" style="font-size:0.72rem;color:#94a3b8;">R 回正</span>
+          <span class="mono" id="hud-reset-hint" style="font-size:0.72rem;color:#94a3b8;">R 回正</span>
         </div>
-        <div class="hud-key-hints">WASD 驾驶 · Space 跳漂 · Shift 氮气 · ✚ 绿球回血 · ⚠️ 躲红雷</div>
+        <div class="hud-key-hints" id="hud-key-hints">WASD 驾驶 · Space 跳漂 · Shift 氮气 · ✚ 绿球回血 · ⚠️ 躲红雷</div>
       </div>
 
       <div class="hud-hp-dock-wrap">
@@ -1479,7 +1485,29 @@ export function updateRaceHud(
   const kmhEl = q('#hud-kmh');
   if (kmhEl) kmhEl.textContent = `${kmh}`;
   const skillWrap = q('#hud-skill-wrap');
-  if (skillWrap) skillWrap.innerHTML = skillHtml;
+  if (skillWrap && skillWrap.dataset.last !== skillHtml) {
+    skillWrap.dataset.last = skillHtml;
+    skillWrap.innerHTML = skillHtml;
+  }
+
+  const promptKey = gpMode ? gpPrompts.family : 'kb';
+  const hintsEl = q('#hud-key-hints');
+  if (hintsEl && hintsEl.dataset.mode !== promptKey) {
+    hintsEl.dataset.mode = promptKey;
+    hintsEl.textContent = gpMode
+      ? `左摇杆 转向 · ${gpPrompts.gas} 油门 · ${gpPrompts.drift} 跳漂 · ${gpPrompts.nitro} 氮气 · ✚ 回血`
+      : 'WASD 驾驶 · Space 跳漂 · Shift 氮气 · ✚ 绿球回血 · ⚠️ 躲红雷';
+  }
+  const resetHint = q('#hud-reset-hint');
+  if (resetHint && resetHint.dataset.mode !== promptKey) {
+    resetHint.dataset.mode = promptKey;
+    resetHint.textContent = gpMode ? `${gpPrompts.reset} 回正` : 'R 回正';
+  }
+  const pauseBtn = q('#hud-pause-btn');
+  if (pauseBtn && pauseBtn.dataset.mode !== promptKey) {
+    pauseBtn.dataset.mode = promptKey;
+    pauseBtn.textContent = gpMode ? `暂停 [${gpPrompts.pause}]` : '暂停 [ESC]';
+  }
 }
 
 function bindTopBarActions(

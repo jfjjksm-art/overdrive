@@ -17,6 +17,7 @@ import {
   createSplitBannerTexture,
   createWaterfallTexture,
 } from './biomes';
+import { gamepad } from './gamepad';
 import { RaceEngine, wrapAngle } from './raceEngine';
 import { getBankedHeight } from './track';
 
@@ -2681,7 +2682,10 @@ export class RaceRenderer {
 
         const alpha = Math.min(1, (440 - dist) / 140);
         const bob = Math.sin(engine.raceTime * 12) * 3.5;
-        const label = active ? '⬆️ [Space] 跳过激光' : '⚡ 激光即将激活 · [Space] 跳';
+        const jumpKey = gamepad.isGamepadMode ? gamepad.prompts.drift : 'Space';
+        const label = active
+          ? `⬆️ [${jumpKey}] 跳过激光`
+          : `⚡ 激光即将激活 · [${jumpKey}] 跳`;
         ctx.save();
         ctx.globalAlpha = alpha;
         ctx.translate(scr.x, scr.y + bob);
@@ -2944,13 +2948,15 @@ export class RaceRenderer {
     }
 
     if (p.alive && p.wrongWay) {
+      const resetKey = gamepad.isGamepadMode ? gamepad.prompts.reset : 'R';
+      const wwText = `⚠️ 逆行 // WRONG WAY（按 ${resetKey} 一键回正）`;
       ctx.save();
       ctx.font = 'italic 900 28px "Segoe UI", system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.fillStyle = '#05070e';
-      ctx.fillText('⚠️ 逆行 // WRONG WAY（按 R 一键回正）', w * 0.5 + 2, h * 0.24 + 2);
+      ctx.fillText(wwText, w * 0.5 + 2, h * 0.24 + 2);
       ctx.fillStyle = '#ff2a5f';
-      ctx.fillText('⚠️ 逆行 // WRONG WAY（按 R 一键回正）', w * 0.5, h * 0.24);
+      ctx.fillText(wwText, w * 0.5, h * 0.24);
       ctx.restore();
     }
 
