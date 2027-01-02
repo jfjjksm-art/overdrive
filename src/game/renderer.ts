@@ -19,6 +19,7 @@ import {
 } from './biomes';
 import { RaceEngine, wrapAngle } from './raceEngine';
 import { getBankedHeight } from './track';
+import { getLogicalViewportSize } from '../ui/touchControls';
 
 const TRAIL_SEGMENTS = 18;
 const SCARF_SEGMENTS = 12;
@@ -230,8 +231,7 @@ export class RaceRenderer {
   }
 
   public resize() {
-    const w = window.innerWidth;
-    const h = Math.max(1, window.innerHeight);
+    const { width: w, height: h } = getLogicalViewportSize();
     const isMobile =
       document.body.classList.contains('is-mobile-layout') ||
       (window.matchMedia?.('(pointer: coarse)').matches ?? false) ||
@@ -2001,8 +2001,7 @@ export class RaceRenderer {
     this.renderer.clear();
 
     const ctx = this.hudCtx;
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const { width: w, height: h } = getLogicalViewportSize();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
 
     const grad = ctx.createRadialGradient(
@@ -2615,15 +2614,13 @@ export class RaceRenderer {
 
   private renderOverlay(engine: RaceEngine) {
     const ctx = this.hudCtx;
-    const w = window.innerWidth;
-    const h = window.innerHeight;
+    const { width: w, height: h } = getLogicalViewportSize();
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
     const p = engine.player;
 
     const isMobileUi = document.body.classList.contains('is-mobile-layout');
-    const isPortrait = h > w;
 
     if (p.isNitro || p.driftBoostTimer > 0) {
       this.drawSpeedLines(ctx, w, h, p.isNitro ? '#00f0ff' : '#ffe64d', engine.raceTime);
@@ -2754,8 +2751,8 @@ export class RaceRenderer {
         vx /= vLen;
         vy /= vLen;
         const padX = isMobileUi ? 68 : 92;
-        const topPad = isMobileUi ? 96 : 108;
-        const botPad = isMobileUi ? (isPortrait ? 248 : 148) : 118;
+        const topPad = isMobileUi ? 88 : 108;
+        const botPad = isMobileUi ? 142 : 118;
         const halfW = Math.max(40, w * 0.5 - padX);
         const halfH = Math.max(40, h * 0.5 - Math.max(topPad, botPad));
         const scaleEdge = Math.min(
@@ -2925,13 +2922,13 @@ export class RaceRenderer {
       ctx.restore();
     }
 
-    this.drawRearThreatRadar(ctx, engine, w, h, isMobileUi, isPortrait);
+    this.drawRearThreatRadar(ctx, engine, w, h, isMobileUi);
 
-    // Mario Kart Drift Charge Bar (stacked cleanly above bottom-center Hull Dock & Rear Radar)
+    // Mario Kart Drift Charge Bar (stacked cleanly above bottom-center Hull Dock & Weapon bar)
     if (p.alive && p.isDrifting) {
       const barW = isMobileUi ? 132 : 148;
       const bx = w * 0.5 - barW * 0.5;
-      const by = isMobileUi ? (isPortrait ? h - 268 : h - 108) : h - 122;
+      const by = isMobileUi ? h - 108 : h - 122;
       const prog = Math.min(1, p.driftCharge / 2.5);
       const col =
         p.driftTier === 3
@@ -2971,9 +2968,9 @@ export class RaceRenderer {
     if (p.alive && p.wrongWay) {
       ctx.save();
       const wwText = isMobileUi
-        ? '⚠️ 逆行 // 点左侧【回正】复位'
+        ? '⚠️ 逆行 // WRONG WAY（请调头）'
         : '⚠️ 逆行 // WRONG WAY（按 R 一键回正）';
-      const wwSize = isMobileUi ? Math.max(16, Math.min(22, Math.floor(w * 0.05))) : 28;
+      const wwSize = isMobileUi ? 20 : 28;
       ctx.font = `italic 900 ${wwSize}px "Segoe UI", system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.fillStyle = '#05070e';
@@ -2983,7 +2980,7 @@ export class RaceRenderer {
       ctx.restore();
     }
 
-    this.drawMinimap(ctx, engine, w, h, isMobileUi, isPortrait);
+    this.drawMinimap(ctx, engine, w, h, isMobileUi);
   }
 
   private drawDamageFeedbackOverlay(
@@ -3114,7 +3111,6 @@ export class RaceRenderer {
     w: number,
     h: number,
     isMobileUi = false,
-    isPortrait = false,
   ) {
     const p = engine.player;
     if (!p.alive) return;
@@ -3133,9 +3129,9 @@ export class RaceRenderer {
       if (fwdDot > -0.15) continue;
 
       const sideDot = (dx * rx + dy * ry) / dist;
-      const spread = isMobileUi ? (isPortrait ? Math.min(132, w * 0.34) : Math.min(180, w * 0.24)) : Math.min(260, w * 0.28);
+      const spread = isMobileUi ? Math.min(180, w * 0.24) : Math.min(260, w * 0.28);
       const ix = w * 0.5 + sideDot * spread;
-      const iy = isMobileUi ? (isPortrait ? h - 242 : h - 84) : h - 88;
+      const iy = isMobileUi ? h - 84 : h - 88;
       const urgency = 1 - dist / 340;
 
       ctx.save();
@@ -3222,23 +3218,17 @@ export class RaceRenderer {
     w: number,
     h: number,
     isMobileUi = false,
-    isPortrait = false,
   ) {
     let mapSize = Math.min(148, Math.max(114, w * 0.125));
     let ox = w - mapSize - 18;
     let oy = h - mapSize - 74; // sits cleanly above the bold italic arcade speedometer on desktop
 
     if (isMobileUi) {
-      mapSize = isPortrait ? Math.min(82, Math.max(68, w * 0.2)) : Math.min(88, Math.max(72, h * 0.22));
-      const topRightEl = document.querySelector('#hud-layer .hud-top-right') as HTMLElement | null;
-      if (topRightEl) {
-        const rect = topRightEl.getBoundingClientRect();
-        ox = Math.max(8, Math.min(w - mapSize - 8, rect.right - mapSize));
-        oy = Math.max(48, rect.bottom + 6);
-      } else {
-        ox = w - mapSize - 10;
-        oy = 54;
-      }
+      mapSize = Math.min(88, Math.max(72, h * 0.22));
+      const rightPad = Math.max(10, parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-right')) || 0);
+      const topPad = Math.max(8, parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--safe-top')) || 0);
+      ox = w - mapSize - rightPad;
+      oy = topPad + 44;
     }
 
     const b = engine.track.bounds;

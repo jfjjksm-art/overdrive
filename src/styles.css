@@ -14,6 +14,10 @@
   --red: #ff3b5c;
   --font-sans: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
   --font-mono: ui-monospace, "Cascadia Code", "JetBrains Mono", Consolas, monospace;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-right: env(safe-area-inset-right, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-left: env(safe-area-inset-left, 0px);
 }
 
 * {
@@ -43,6 +47,31 @@ html, body {
   height: 100vh;
   height: 100dvh;
   overflow: hidden;
+}
+
+/* Force true landscape racing stage whenever phone is held in portrait during a race */
+body.force-landscape {
+  --safe-top: env(safe-area-inset-left, 0px);
+  --safe-right: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-right, 0px);
+  --safe-left: env(safe-area-inset-bottom, 0px);
+}
+
+body.force-landscape #app {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  width: 100vh;
+  width: 100dvh;
+  height: 100vw;
+  transform: translate(-50%, -50%) rotate(90deg);
+  transform-origin: center center;
+}
+
+body.force-landscape .modal-backdrop {
+  position: absolute;
+  inset: 0;
+  padding: max(10px, var(--safe-top)) max(14px, var(--safe-right)) max(10px, var(--safe-bottom)) max(14px, var(--safe-left));
 }
 
 #game-canvas {
@@ -1899,122 +1928,111 @@ body.is-mobile-layout .controls-hint-mobile {
   gap: 10px;
 }
 
-/* ---------- On-Screen Multi-Touch Arcade Controls ---------- */
+/* ---------- On-Screen Multi-Touch Gamepad Joystick & Action Controls ---------- */
 .touch-left-cluster {
   position: absolute;
-  left: max(12px, env(safe-area-inset-left));
-  bottom: max(14px, env(safe-area-inset-bottom));
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
+  left: max(12px, var(--safe-left));
+  bottom: max(10px, var(--safe-bottom));
   pointer-events: none;
 }
 
-.touch-left-utils {
+.touch-joy-zone {
+  width: 164px;
+  height: 150px;
   display: flex;
-  align-items: center;
-  gap: 7px;
-  pointer-events: auto;
-}
-
-.touch-mini-btn {
-  height: 30px;
-  padding: 0 11px;
-  border-radius: 99px;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  background: rgba(8, 14, 30, 0.72);
-  backdrop-filter: blur(8px);
-  color: #e2e8f0;
-  font-family: var(--font-sans);
-  font-size: 0.72rem;
-  font-weight: 800;
-  letter-spacing: 0.03em;
-  display: inline-flex;
   align-items: center;
   justify-content: center;
   pointer-events: auto;
   touch-action: none;
-  transition: transform 0.08s ease, border-color 0.12s ease, background 0.12s ease;
 }
 
-.touch-mini-btn.active {
-  border-color: rgba(57, 255, 158, 0.7);
-  background: rgba(16, 185, 129, 0.24);
-  color: #86efac;
-}
-
-.touch-mini-btn.pressed {
-  transform: scale(0.94);
-  background: rgba(0, 240, 255, 0.28);
-  border-color: var(--cyan);
-  color: #ffffff;
-}
-
-.touch-mini-btn.urgent {
-  border-color: #ff3b5c;
-  background: rgba(255, 42, 95, 0.42);
-  color: #ffffff;
-  box-shadow: 0 0 16px rgba(255, 42, 95, 0.65);
-  animation: hpCriticalPulse 0.7s ease-in-out infinite;
-}
-
-.touch-steer-zone {
-  width: 178px;
-  height: 88px;
-  border-radius: 18px;
-  background: rgba(8, 13, 28, 0.56);
+.touch-joy-base {
+  position: relative;
+  width: 126px;
+  height: 126px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 50% 50%, rgba(12, 22, 42, 0.52), rgba(6, 11, 24, 0.72));
   backdrop-filter: blur(8px);
-  border: 1.5px solid rgba(148, 163, 184, 0.34);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+  border: 2px solid rgba(148, 163, 184, 0.36);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.48), inset 0 0 22px rgba(0, 240, 255, 0.08);
   display: flex;
-  align-items: stretch;
-  overflow: hidden;
-  pointer-events: auto;
-  touch-action: none;
-}
-
-.touch-steer-pad {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
   align-items: center;
   justify-content: center;
-  gap: 2px;
-  color: #e2e8f0;
-  transition: background 0.07s ease, color 0.07s ease, transform 0.07s ease;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
 }
 
-.touch-steer-pad.pressed {
-  background: linear-gradient(180deg, rgba(0, 240, 255, 0.36), rgba(0, 240, 255, 0.16));
-  color: #ffffff;
-  box-shadow: inset 0 0 18px rgba(0, 240, 255, 0.45);
+.touch-joy-base.active {
+  border-color: rgba(0, 240, 255, 0.78);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52), inset 0 0 26px rgba(0, 240, 255, 0.22);
 }
 
-.touch-steer-divider {
-  width: 1.5px;
-  background: rgba(255, 255, 255, 0.18);
-  margin: 12px 0;
+.touch-joy-axis {
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  height: 2px;
+  background: linear-gradient(90deg, rgba(0, 240, 255, 0.25), rgba(255, 255, 255, 0.12), rgba(0, 240, 255, 0.25));
+  pointer-events: none;
 }
 
-.touch-arrow {
-  font-size: 1.65rem;
-  line-height: 1;
+.touch-joy-ind {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 0.78rem;
   font-weight: 900;
+  color: rgba(148, 163, 184, 0.55);
+  pointer-events: none;
+  transition: color 0.08s ease, text-shadow 0.08s ease, transform 0.08s ease;
 }
 
-.touch-pad-sub {
-  font-size: 0.68rem;
-  font-weight: 800;
-  opacity: 0.78;
-  letter-spacing: 0.04em;
+.touch-joy-ind-l {
+  left: 10px;
+}
+
+.touch-joy-ind-r {
+  right: 10px;
+}
+
+.touch-joy-ind.lit {
+  color: #00f5ff;
+  text-shadow: 0 0 10px rgba(0, 245, 255, 0.85);
+  transform: translateY(-50%) scale(1.18);
+}
+
+.touch-joy-knob {
+  position: relative;
+  z-index: 2;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, rgba(125, 249, 255, 0.65), rgba(14, 38, 66, 0.92) 65%, rgba(6, 14, 30, 0.98));
+  border: 2px solid rgba(0, 240, 255, 0.75);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.58), 0 0 16px rgba(0, 240, 255, 0.35);
+  pointer-events: none;
+  will-change: transform;
+  transition: box-shadow 0.1s ease, border-color 0.1s ease;
+}
+
+.touch-joy-knob::after {
+  content: "";
+  position: absolute;
+  inset: 12px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.45);
+  background: radial-gradient(circle at 40% 35%, rgba(255, 255, 255, 0.35), transparent);
+}
+
+.touch-joy-knob.active {
+  border-color: #7df9ff;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.62), 0 0 24px rgba(0, 245, 255, 0.72);
 }
 
 /* Right-hand thumb arc */
 .touch-right-cluster {
   position: absolute;
-  right: max(12px, env(safe-area-inset-right));
-  bottom: max(14px, env(safe-area-inset-bottom));
+  right: max(12px, var(--safe-right));
+  bottom: max(12px, var(--safe-bottom));
   pointer-events: none;
 }
 
@@ -2161,7 +2179,7 @@ body.is-mobile-layout .controls-hint-mobile {
   border-color: rgba(148, 163, 184, 0.32);
 }
 
-/* Compact Brake & optional manual Gas buttons */
+/* Compact Brake button */
 .touch-brake-btn {
   left: 10px;
   bottom: 4px;
@@ -2180,26 +2198,7 @@ body.is-mobile-layout .controls-hint-mobile {
   color: #ffffff;
 }
 
-.touch-gas-btn {
-  left: -58px;
-  bottom: 4px;
-  width: 62px;
-  height: 54px;
-  border-radius: 14px;
-  font-size: 0.82rem;
-  font-weight: 900;
-  color: #86efac;
-  border-color: rgba(57, 255, 158, 0.58);
-  background: rgba(8, 36, 24, 0.72);
-}
-
-.touch-gas-btn.pressed {
-  background: rgba(57, 255, 158, 0.42);
-  border-color: #39ff9e;
-  color: #ffffff;
-}
-
-/* ---------- Mobile Race HUD Layout (Zero Overlap in Portrait & Landscape) ---------- */
+/* ---------- Mobile Race HUD Layout (Landscape-Only, Native & Forced-Landscape) ---------- */
 body.is-mobile-layout .desktop-only {
   display: none !important;
 }
@@ -2215,16 +2214,16 @@ body.is-mobile-layout .hud-icon-btn {
 }
 
 body.is-mobile-layout .hud-top-right {
-  top: max(8px, env(safe-area-inset-top));
-  right: max(8px, env(safe-area-inset-right));
+  top: max(8px, var(--safe-top));
+  right: max(10px, var(--safe-right));
   gap: 6px;
 }
 
 body.is-mobile-layout .hud-top-left {
-  top: max(8px, env(safe-area-inset-top));
-  left: max(8px, env(safe-area-inset-left));
+  top: max(8px, var(--safe-top));
+  left: max(10px, var(--safe-left));
   min-width: 0;
-  width: 142px;
+  width: 168px;
   padding: 6px 9px;
   gap: 4px;
   border-radius: 9px;
@@ -2262,7 +2261,7 @@ body.is-mobile-layout .hud-meta-strip {
 }
 
 body.is-mobile-layout .hud-top-center {
-  top: max(8px, env(safe-area-inset-top));
+  top: max(8px, var(--safe-top));
   gap: 4px;
 }
 
@@ -2297,8 +2296,8 @@ body.is-mobile-layout .mutator-pill {
 
 body.is-mobile-layout .hud-banner {
   top: 28%;
-  font-size: clamp(1.2rem, 5.2vw, 2rem);
-  max-width: 92vw;
+  font-size: clamp(1.2rem, 4.2vh, 2rem);
+  max-width: 86%;
   white-space: normal;
   line-height: 1.2;
 }
@@ -2309,7 +2308,32 @@ body.is-mobile-layout .hud-bottom-left .hud-key-hints {
   display: none;
 }
 
+body.is-mobile-layout .hud-speed-arcade {
+  top: calc(max(8px, var(--safe-top)) + 64px);
+  left: max(12px, var(--safe-left));
+  right: auto;
+  bottom: auto;
+}
+
+body.is-mobile-layout .hud-speed-num {
+  font-size: 1.65rem;
+}
+
+body.is-mobile-layout .hud-speed-unit {
+  font-size: 0.7rem;
+}
+
+body.is-mobile-layout .hud-hp-dock-wrap {
+  bottom: max(8px, var(--safe-bottom));
+  width: min(266px, calc(100% - 376px));
+  gap: 3px;
+}
+
 body.is-mobile-layout .hud-bottom-left {
+  bottom: calc(max(8px, var(--safe-bottom)) + 52px);
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(240px, calc(100% - 392px));
   padding: 5px 8px;
   border-radius: 8px;
   gap: 3px;
@@ -2323,126 +2347,26 @@ body.is-mobile-layout .hud-weapon-meta {
 body.is-mobile-layout .hud-weapon-meta > span:first-child {
   overflow: hidden;
   text-overflow: ellipsis;
-  max-width: 118px;
+  max-width: 145px;
 }
 
 body.is-mobile-layout .hud-bar-track {
   height: 5px;
 }
 
-/* Mobile Portrait Specific HUD Placement */
-body.is-mobile-layout.is-portrait .hud-top-left {
-  width: 128px;
-}
-
-body.is-mobile-layout.is-portrait .hud-bottom-left {
-  top: calc(max(8px, env(safe-area-inset-top)) + 64px);
-  bottom: auto;
-  left: max(8px, env(safe-area-inset-left));
-  width: 128px;
-}
-
-body.is-mobile-layout.is-portrait .hud-speed-arcade {
-  top: calc(max(8px, env(safe-area-inset-top)) + 102px);
-  left: max(10px, env(safe-area-inset-left));
-  right: auto;
-  bottom: auto;
-}
-
-body.is-mobile-layout.is-portrait .hud-speed-num {
-  font-size: 1.45rem;
-}
-
-body.is-mobile-layout.is-portrait .hud-speed-unit {
-  font-size: 0.66rem;
-}
-
-body.is-mobile-layout.is-portrait .hud-hp-dock-wrap {
-  bottom: calc(max(14px, env(safe-area-inset-bottom)) + 170px);
-  width: min(268px, 76vw);
-  gap: 4px;
-}
-
-body.is-mobile-layout.is-portrait .touch-action-grid.manual-gas .touch-gas-btn {
-  left: 10px;
-  bottom: 0;
-  width: 68px;
-  height: 46px;
-}
-
-body.is-mobile-layout.is-portrait .touch-action-grid.manual-gas .touch-brake-btn {
-  left: 12px;
-  bottom: 52px;
-  width: 64px;
-  height: 34px;
-}
-
-body.is-mobile-layout.is-portrait .touch-action-grid.manual-gas .touch-nitro-btn {
-  left: 14px;
-  top: -6px;
-  width: 60px;
-  height: 60px;
-}
-
-body.is-mobile-layout.is-portrait .boss-hud-stack {
-  margin-top: 72px;
-}
-
-body.is-mobile-layout.is-portrait .boss-hud-bar {
-  width: min(320px, 88vw);
-  padding: 6px 9px;
-}
-
-body.is-mobile-layout.is-portrait .boss-hud-head {
-  font-size: 0.7rem;
-}
-
-body.is-mobile-layout.is-portrait .boss-taunt-bar {
-  max-width: 88vw;
-  font-size: 0.72rem;
-  padding: 4px 10px;
-}
-
-/* Mobile Landscape Specific HUD Placement */
-body.is-mobile-layout.is-landscape .hud-top-left {
-  width: 168px;
-}
-
-body.is-mobile-layout.is-landscape .hud-speed-arcade {
-  top: calc(max(8px, env(safe-area-inset-top)) + 64px);
-  left: max(10px, env(safe-area-inset-left));
-  right: auto;
-  bottom: auto;
-}
-
-body.is-mobile-layout.is-landscape .hud-speed-num {
-  font-size: 1.65rem;
-}
-
-body.is-mobile-layout.is-landscape .hud-speed-unit {
-  font-size: 0.7rem;
-}
-
-body.is-mobile-layout.is-landscape .hud-hp-dock-wrap {
-  bottom: max(8px, env(safe-area-inset-bottom));
-  width: min(266px, calc(100vw - 388px));
-  gap: 3px;
-}
-
-body.is-mobile-layout.is-landscape .hud-bottom-left {
-  bottom: calc(max(8px, env(safe-area-inset-bottom)) + 52px);
-  left: 50%;
-  transform: translateX(-50%);
-  width: min(240px, calc(100vw - 404px));
-}
-
-body.is-mobile-layout.is-landscape .boss-hud-bar {
-  width: min(330px, 44vw);
+body.is-mobile-layout .boss-hud-bar {
+  width: min(330px, 44%);
   padding: 5px 9px;
 }
 
-body.is-mobile-layout.is-landscape .boss-hud-head {
+body.is-mobile-layout .boss-hud-head {
   font-size: 0.68rem;
+}
+
+body.is-mobile-layout .boss-taunt-bar {
+  max-width: min(420px, 56%);
+  font-size: 0.72rem;
+  padding: 4px 10px;
 }
 
 /* Compact Hull Dock sizing on mobile */
@@ -2486,39 +2410,6 @@ body.is-mobile-layout .hud-revive-pill,
 body.is-mobile-layout .hud-shield-pill {
   font-size: 0.62rem;
   padding: 1px 5px;
-}
-
-/* Small narrow phones (<= 380px portrait) slightly tighter touch pads so center stays clean */
-@media (max-width: 380px) {
-  .touch-steer-zone {
-    width: 158px;
-    height: 82px;
-  }
-  .touch-action-grid {
-    width: 152px;
-    height: 142px;
-  }
-  .touch-drift-btn {
-    width: 74px;
-    height: 74px;
-  }
-  .touch-nitro-btn {
-    width: 60px;
-    height: 60px;
-    left: 12px;
-  }
-  .touch-skill-btn {
-    width: 56px;
-    height: 56px;
-  }
-  .touch-brake-btn {
-    width: 56px;
-    height: 40px;
-  }
-  body.is-mobile-layout.is-portrait .hud-top-left,
-  body.is-mobile-layout.is-portrait .hud-bottom-left {
-    width: 118px;
-  }
 }
 
 /* ---------- Responsive UI Screens (Garage, Map, Shop, Pit, Event, Modals) ---------- */

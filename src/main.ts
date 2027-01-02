@@ -204,11 +204,40 @@ class OverdriveApp {
     if (changed) saveMetaSave(this.meta);
   }
 
+  private tryLockLandscape() {
+    // Attempt native landscape lock on Android Chrome / PWA; iOS falls back smoothly to CSS force-landscape
+    try {
+      const ori = screen.orientation as ScreenOrientation & { lock?: (mode: string) => Promise<void> };
+      if (ori && typeof ori.lock === 'function') {
+        ori.lock('landscape').catch(() => {});
+      }
+    } catch {
+      // Ignore unsupported browsers
+    }
+  }
+
+  private tryUnlockOrientation() {
+    try {
+      if (screen.orientation && typeof screen.orientation.unlock === 'function') {
+        screen.orientation.unlock();
+      }
+    } catch {
+      // Ignore unsupported browsers
+    }
+  }
+
+  private exitRaceOrientation() {
+    this.touchControls.setRaceActive(false);
+    this.touchControls.setInRaceScreen(false);
+    this.tryUnlockOrientation();
+    this.renderer.resize();
+  }
+
   private showTitle() {
     this.screen = 'title';
     this.engine = null;
     sound.stopRaceAudio();
-    this.touchControls.setRaceActive(false);
+    this.exitRaceOrientation();
     this.hudLayer.classList.add('hidden');
     this.uiLayer.classList.remove('hidden');
 
@@ -244,7 +273,7 @@ class OverdriveApp {
     this.screen = 'map';
     this.engine = null;
     sound.stopRaceAudio();
-    this.touchControls.setRaceActive(false);
+    this.exitRaceOrientation();
     this.hudLayer.classList.add('hidden');
     this.uiLayer.classList.remove('hidden');
 
@@ -303,7 +332,9 @@ class OverdriveApp {
     this.uiLayer.classList.add('hidden');
     delete this.hudLayer.dataset.raceInit;
     this.hudLayer.classList.remove('hidden');
+    this.touchControls.setInRaceScreen(true);
     this.touchControls.setRaceActive(true);
+    this.tryLockLandscape();
     this.renderer.resize();
     sound.unlock();
   }
@@ -339,7 +370,6 @@ class OverdriveApp {
           <div class="pause-mobile-prefs">
             <div class="panel-title" style="margin-bottom:8px;">操控设置 // CONTROLS</div>
             <div class="pause-pref-row">
-              <button class="btn btn-sm ${prefs.autoAccel ? 'btn-amber' : ''}" id="btn-pref-auto">${prefs.autoAccel ? '⚡ 自动油门：开' : '自动油门：关'}</button>
               <button class="btn btn-sm ${prefs.haptics ? 'btn-amber' : ''}" id="btn-pref-haptics">${prefs.haptics ? '📳 震动反馈：开' : '震动反馈：关'}</button>
               <button class="btn btn-sm ${this.touchControls.isTouchMode() ? 'btn-amber' : ''}" id="btn-pref-touch">${this.touchControls.isTouchMode() ? '🎮 触控按键：开' : '触控按键：自动'}</button>
               ${canFs ? `<button class="btn btn-sm" id="btn-pref-fs">${isFs ? '🗗 退出全屏' : '⛶ 全屏模式'}</button>` : ''}
@@ -351,14 +381,6 @@ class OverdriveApp {
           </div>
         `,
       );
-      this.pauseModal.querySelector('#btn-pref-auto')?.addEventListener('click', (e) => {
-        sound.playUiClick();
-        const next = !this.touchControls.getPrefs().autoAccel;
-        this.touchControls.setPrefs({ autoAccel: next });
-        const btn = e.currentTarget as HTMLButtonElement;
-        btn.textContent = next ? '⚡ 自动油门：开' : '自动油门：关';
-        btn.classList.toggle('btn-amber', next);
-      });
       this.pauseModal.querySelector('#btn-pref-haptics')?.addEventListener('click', (e) => {
         sound.playUiClick();
         const next = !this.touchControls.getPrefs().haptics;
@@ -385,6 +407,7 @@ class OverdriveApp {
         } else {
           document.documentElement.requestFullscreen().then(() => {
             btn.textContent = '🗗 退出全屏';
+            this.tryLockLandscape();
           }).catch(() => {});
         }
       });
@@ -419,7 +442,7 @@ class OverdriveApp {
     this.completeActiveNode();
     this.screen = 'debrief';
     this.debriefPartHandled = false;
-    this.touchControls.setRaceActive(false);
+    this.exitRaceOrientation();
     this.hudLayer.classList.add('hidden');
     this.uiLayer.classList.remove('hidden');
     this.renderDebriefView();
@@ -598,7 +621,7 @@ class OverdriveApp {
     }
     this.screen = 'end';
     sound.stopRaceAudio();
-    this.touchControls.setRaceActive(false);
+    this.exitRaceOrientation();
     this.hudLayer.classList.add('hidden');
     this.uiLayer.classList.remove('hidden');
 

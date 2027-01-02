@@ -43,6 +43,7 @@ export interface InputState {
   down: boolean;
   left: boolean;
   right: boolean;
+  steer?: number;
   drift: boolean;
   nitro: boolean;
   skill: boolean;
@@ -851,7 +852,11 @@ export class RaceEngine {
   }
 
   private updatePlayerControl(car: CarEntity, input: InputState, dt: number) {
-    const steerInput = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+    const digitalSteer = (input.right ? 1 : 0) - (input.left ? 1 : 0);
+    const steerInput =
+      typeof input.steer === 'number' && Math.abs(input.steer) > 0.001
+        ? Math.max(-1, Math.min(1, input.steer))
+        : digitalSteer;
     const throttle = input.up ? 1 : input.down ? -0.55 : 0;
 
     // Optional instant track-alignment recovery [R]
@@ -953,9 +958,9 @@ export class RaceEngine {
 
     // Engage locked drift if Space is held while steering at speed
     if (input.drift && car.speed > 170) {
-      if (!car.isDrifting && steerInput !== 0) {
+      if (!car.isDrifting && Math.abs(steerInput) >= 0.22) {
         car.isDrifting = true;
-        car.driftDir = steerInput; // LOCKED direction (-1 Left or +1 Right)
+        car.driftDir = steerInput > 0 ? 1 : -1; // LOCKED direction (-1 Left or +1 Right)
         car.driftTime = 0;
         car.driftCharge = 0;
         car.driftTier = 0;
@@ -965,9 +970,10 @@ export class RaceEngine {
 
       if (car.isDrifting) {
         car.driftTime += dt;
-        // Steering INTO the drift charges mini-turbo faster (classic Mario Kart skill expression!)
+        // Steering INTO the drift charges mini-turbo faster (continuous analog support!)
+        const driftAlign = steerInput * car.driftDir;
         const inputChargeBonus =
-          steerInput === car.driftDir ? 1.38 : steerInput === -car.driftDir ? 0.58 : 0.98;
+          driftAlign >= 0 ? 0.98 + driftAlign * 0.4 : 0.98 + driftAlign * 0.4;
         const chargeSpeed =
           (this.run.chassisId === 'phantom_blade' ? 1.3 : 1.0) *
           (this.hasChip('perpetual_slide') ? 1.3 : 1.0) *
@@ -1112,18 +1118,16 @@ export class RaceEngine {
     const baseTurn = car.turnRate * speedFactor;
 
     if (car.isDrifting) {
-      // Mario Kart Locked Drift Curve: tighten inner apex OR widen outer arc, NEVER spin out!
-      let curveFactor = 0.56; // neutral sweeping drift arc
-      if (steerInput === car.driftDir) {
-        curveFactor = 1.04; // tight inner hairpin cut without over-rotating!
-      } else if (steerInput === -car.driftDir) {
-        curveFactor = 0.14; // wide outer-line counter-steer!
-      }
+      // Mario Kart Locked Drift Curve: tighten inner apex OR widen outer arc continuously!
+      const driftAlign = steerInput * car.driftDir; // -1 (counter-steer) .. 0 (neutral) .. +1 (inner cut)
+      const curveFactor =
+        driftAlign >= 0
+          ? 0.56 + driftAlign * 0.48
+          : 0.56 + driftAlign * 0.42;
       car.angVel = car.driftDir * baseTurn * curveFactor;
 
       const targetSlip =
-        car.driftDir *
-        (0.28 + (steerInput === car.driftDir ? 0.12 : steerInput === -car.driftDir ? -0.09 : 0));
+        car.driftDir * (0.28 + (driftAlign >= 0 ? driftAlign * 0.12 : driftAlign * 0.09));
       car.visualSlipAngle += (targetSlip - car.visualSlipAngle) * Math.min(1, dt * 11);
     } else {
       car.angVel = steerInput * baseTurn * (car.airborne ? 0.55 : 1.0);

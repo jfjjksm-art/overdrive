@@ -2,10 +2,9 @@ import { getChassisDef } from '../data/content';
 import { sound } from '../game/audio';
 import { InputState, RaceEngine } from '../game/raceEngine';
 
-const PREFS_KEY = 'overdrive_mobile_prefs_v1';
+const PREFS_KEY = 'overdrive_mobile_prefs_v2';
 
 export interface MobilePrefs {
-  autoAccel: boolean;
   haptics: boolean;
   forceTouchUi: boolean;
 }
@@ -22,13 +21,25 @@ export function isCompactViewport(): boolean {
   return window.innerWidth <= 920 || window.innerHeight <= 540;
 }
 
+export function isForceLandscapeActive(): boolean {
+  return typeof document !== 'undefined' && document.body.classList.contains('force-landscape');
+}
+
+export function getLogicalViewportSize(): { width: number; height: number } {
+  const vw = window.innerWidth;
+  const vh = Math.max(1, window.innerHeight);
+  if (isForceLandscapeActive()) {
+    return { width: vh, height: vw };
+  }
+  return { width: vw, height: vh };
+}
+
 export function loadMobilePrefs(): MobilePrefs {
   try {
     const raw = localStorage.getItem(PREFS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<MobilePrefs>;
       return {
-        autoAccel: typeof parsed.autoAccel === 'boolean' ? parsed.autoAccel : true,
         haptics: typeof parsed.haptics === 'boolean' ? parsed.haptics : true,
         forceTouchUi: typeof parsed.forceTouchUi === 'boolean' ? parsed.forceTouchUi : false,
       };
@@ -36,7 +47,7 @@ export function loadMobilePrefs(): MobilePrefs {
   } catch {
     // Ignore storage failures
   }
-  return { autoAccel: true, haptics: true, forceTouchUi: false };
+  return { haptics: true, forceTouchUi: false };
 }
 
 export function saveMobilePrefs(prefs: MobilePrefs) {
@@ -51,17 +62,27 @@ export class TouchControls {
   private container: HTMLElement;
   private prefs: MobilePrefs;
   private touchDetected: boolean;
-  private active = false;
+  private raceScreenActive = false;
+  private controlsActive = false;
   private visible = false;
 
-  // Multi-touch state tracked per pointerId so thumb-sliding never drops inputs
-  private steerPointers = new Map<number, 'left' | 'right'>();
-  private actionPointers = new Map<number, 'drift' | 'nitro' | 'skill' | 'brake' | 'gas' | 'reset'>();
+  // Virtual analog joystick pointer state
+  private joyPointerId: number | null = null;
+  private joyCenterX = 0;
+  private joyCenterY = 0;
+  private joySteer = 0; // -1..1 continuous analog steering
+  private readonly joyMaxRadius = 46;
+  private readonly joyDeadzone = 0.1;
+
+  // Independent multi-touch action buttons
+  private actionPointers = new Map<number, 'drift' | 'nitro' | 'skill' | 'brake'>();
 
   // Cached DOM nodes
-  private steerZone: HTMLElement | null = null;
-  private leftPad: HTMLElement | null = null;
-  private rightPad: HTMLElement | null = null;
+  private joyZone: HTMLElement | null = null;
+  private joyBase: HTMLElement | null = null;
+  private joyKnob: HTMLElement | null = null;
+  private joyLeftInd: HTMLElement | null = null;
+  private joyRightInd: HTMLElement | null = null;
   private driftBtn: HTMLElement | null = null;
   private driftSub: HTMLElement | null = null;
   private nitroBtn: HTMLElement | null = null;
@@ -71,9 +92,6 @@ export class TouchControls {
   private skillNameEl: HTMLElement | null = null;
   private skillCdEl: HTMLElement | null = null;
   private brakeBtn: HTMLElement | null = null;
-  private gasBtn: HTMLElement | null = null;
-  private resetBtn: HTMLElement | null = null;
-  private autoAccelPill: HTMLButtonElement | null = null;
 
   private lastDriftTier = 0;
 
@@ -82,6 +100,7 @@ export class TouchControls {
     down: false,
     left: false,
     right: false,
+    steer: 0,
     drift: false,
     nitro: false,
     skill: false,
@@ -116,7 +135,13 @@ export class TouchControls {
   public setPrefs(partial: Partial<MobilePrefs>) {
     this.prefs = { ...this.prefs, ...partial };
     saveMobilePrefs(this.prefs);
-    this.syncAutoAccelUi();
+    this.syncBodyClasses();
+    this.updateVisibility();
+  }
+
+  /** Tracks whether we are inside a race screen (including pause) so forced-landscape stays locked cleanly */
+  public setInRaceScreen(inRace: boolean) {
+    this.raceScreenActive = inRace;
     this.syncBodyClasses();
     this.updateVisibility();
   }
@@ -124,15 +149,19 @@ export class TouchControls {
   public syncBodyClasses() {
     const touchOn = this.isTouchMode();
     const compact = isCompactViewport();
-    const portrait = window.innerHeight > window.innerWidth;
+    const physicalPortrait = window.innerHeight > window.innerWidth;
+    // Once inside a race on a portrait screen, force landscape immediately!
+    const forceLandscape = this.raceScreenActive && physicalPortrait;
+
     document.body.classList.toggle('is-touch', touchOn);
     document.body.classList.toggle('is-mobile-layout', touchOn || compact);
-    document.body.classList.toggle('is-portrait', portrait);
-    document.body.classList.toggle('is-landscape', !portrait);
+    document.body.classList.toggle('force-landscape', forceLandscape);
+    document.body.classList.toggle('is-portrait', physicalPortrait && !forceLandscape);
+    document.body.classList.toggle('is-landscape', !physicalPortrait || forceLandscape);
   }
 
   public setRaceActive(active: boolean) {
-    this.active = active;
+    this.controlsActive = active;
     if (!active) {
       this.reset();
     }
@@ -140,10 +169,9 @@ export class TouchControls {
   }
 
   public updateVisibility() {
-    const shouldShow = this.active && (this.isTouchMode() || isCompactViewport());
+    const shouldShow = this.controlsActive && (this.isTouchMode() || isCompactViewport());
     this.visible = shouldShow;
     this.container.classList.toggle('hidden', !shouldShow);
-    this.syncAutoAccelUi();
   }
 
   public isVisible(): boolean {
@@ -151,27 +179,30 @@ export class TouchControls {
   }
 
   public reset() {
-    this.steerPointers.clear();
+    this.joyPointerId = null;
+    this.joySteer = 0;
     this.actionPointers.clear();
     this.lastDriftTier = 0;
+    this.updateJoystickVisual(0, 0, false);
     this.recomputeInput();
   }
 
   public getEffectiveInput(keyboard: InputState): InputState {
-    const autoGas =
-      this.visible &&
-      this.prefs.autoAccel &&
-      !this.touchInput.down &&
-      !keyboard.down;
+    // Auto-accelerate is always active on mobile touch layout unless braking
+    const autoGas = this.visible && !this.touchInput.down && !keyboard.down;
+    const kbDigital = (keyboard.right ? 1 : 0) - (keyboard.left ? 1 : 0);
+    const effectiveSteer = kbDigital !== 0 ? kbDigital : this.joySteer;
+
     return {
-      up: keyboard.up || this.touchInput.up || autoGas,
+      up: keyboard.up || autoGas,
       down: keyboard.down || this.touchInput.down,
-      left: keyboard.left || this.touchInput.left,
-      right: keyboard.right || this.touchInput.right,
+      left: keyboard.left || this.joySteer < -0.22,
+      right: keyboard.right || this.joySteer > 0.22,
+      steer: effectiveSteer,
       drift: keyboard.drift || this.touchInput.drift,
       nitro: keyboard.nitro || this.touchInput.nitro,
       skill: keyboard.skill || this.touchInput.skill,
-      reset: keyboard.reset || this.touchInput.reset,
+      reset: keyboard.reset,
     };
   }
 
@@ -222,12 +253,6 @@ export class TouchControls {
       this.skillNameEl.textContent = shortName;
       this.skillCdEl.textContent = ready ? '就绪' : `${p.skillCooldown.toFixed(1)}s`;
     }
-
-    // 4. Wrong-way / stuck reset highlight
-    if (this.resetBtn) {
-      const needsReset = p.alive && (p.wrongWay || (engine.countdown <= 0 && engine.raceTime > 3 && p.speed < 35));
-      this.resetBtn.classList.toggle('urgent', needsReset);
-    }
   }
 
   private vibrate(ms: number) {
@@ -242,19 +267,12 @@ export class TouchControls {
   private mountDom() {
     this.container.innerHTML = `
       <div class="touch-left-cluster">
-        <div class="touch-left-utils">
-          <button type="button" class="touch-mini-btn" id="touch-reset-btn" data-touch-action="reset">↺ 回正</button>
-          <button type="button" class="touch-mini-btn" id="touch-auto-btn">自动油门: 开</button>
-        </div>
-        <div class="touch-steer-zone" id="touch-steer-zone" aria-label="方向控制区">
-          <div class="touch-steer-pad" id="touch-steer-left">
-            <span class="touch-arrow">◀</span>
-            <span class="touch-pad-sub">左转</span>
-          </div>
-          <div class="touch-steer-divider"></div>
-          <div class="touch-steer-pad" id="touch-steer-right">
-            <span class="touch-arrow">▶</span>
-            <span class="touch-pad-sub">右转</span>
+        <div class="touch-joy-zone" id="touch-joy-zone" aria-label="虚拟摇杆方向控制">
+          <div class="touch-joy-base" id="touch-joy-base">
+            <span class="touch-joy-ind touch-joy-ind-l" id="touch-joy-ind-l">◀</span>
+            <span class="touch-joy-ind touch-joy-ind-r" id="touch-joy-ind-r">▶</span>
+            <div class="touch-joy-axis"></div>
+            <div class="touch-joy-knob" id="touch-joy-knob"></div>
           </div>
         </div>
       </div>
@@ -276,10 +294,6 @@ export class TouchControls {
             <span>刹车</span>
           </button>
 
-          <button type="button" class="touch-pill-btn touch-gas-btn hidden" id="touch-gas-btn" data-touch-action="gas">
-            <span>油门</span>
-          </button>
-
           <button type="button" class="touch-circle-btn touch-drift-btn" id="touch-drift-btn" data-touch-action="drift" data-tier="0">
             <span class="touch-btn-label">漂移</span>
             <span class="touch-btn-sub" id="touch-drift-sub">起跳 / 漂移</span>
@@ -288,9 +302,11 @@ export class TouchControls {
       </div>
     `;
 
-    this.steerZone = this.container.querySelector('#touch-steer-zone');
-    this.leftPad = this.container.querySelector('#touch-steer-left');
-    this.rightPad = this.container.querySelector('#touch-steer-right');
+    this.joyZone = this.container.querySelector('#touch-joy-zone');
+    this.joyBase = this.container.querySelector('#touch-joy-base');
+    this.joyKnob = this.container.querySelector('#touch-joy-knob');
+    this.joyLeftInd = this.container.querySelector('#touch-joy-ind-l');
+    this.joyRightInd = this.container.querySelector('#touch-joy-ind-r');
     this.driftBtn = this.container.querySelector('#touch-drift-btn');
     this.driftSub = this.container.querySelector('#touch-drift-sub');
     this.nitroBtn = this.container.querySelector('#touch-nitro-btn');
@@ -300,71 +316,95 @@ export class TouchControls {
     this.skillNameEl = this.container.querySelector('#touch-skill-name');
     this.skillCdEl = this.container.querySelector('#touch-skill-cd');
     this.brakeBtn = this.container.querySelector('#touch-brake-btn');
-    this.gasBtn = this.container.querySelector('#touch-gas-btn');
-    this.resetBtn = this.container.querySelector('#touch-reset-btn');
-    this.autoAccelPill = this.container.querySelector('#touch-auto-btn');
-    this.syncAutoAccelUi();
   }
 
-  private syncAutoAccelUi() {
-    if (this.autoAccelPill) {
-      this.autoAccelPill.textContent = this.prefs.autoAccel ? '⚡ 自动油门: 开' : '手动油门';
-      this.autoAccelPill.classList.toggle('active', this.prefs.autoAccel);
+  private updateJoystickFromClient(clientX: number, clientY: number) {
+    const screenDx = clientX - this.joyCenterX;
+    const screenDy = clientY - this.joyCenterY;
+
+    // Account for 90deg clockwise forced-landscape CSS stage rotation
+    const rotated = isForceLandscapeActive();
+    const localDx = rotated ? screenDy : screenDx;
+    const localDy = rotated ? -screenDx : screenDy;
+
+    const dist = Math.hypot(localDx, localDy);
+    const clampedDist = Math.min(this.joyMaxRadius, dist);
+    const scale = dist > 0.001 ? clampedDist / dist : 0;
+    const kx = localDx * scale;
+    const ky = localDy * scale;
+
+    // Smooth analog horizontal steering with deadzone + slight precision curve
+    const rawX = kx / this.joyMaxRadius; // -1..1
+    const absX = Math.abs(rawX);
+    if (absX <= this.joyDeadzone) {
+      this.joySteer = 0;
+    } else {
+      const normalized = (absX - this.joyDeadzone) / (1 - this.joyDeadzone);
+      this.joySteer = Math.sign(rawX) * Math.pow(normalized, 1.12);
     }
-    if (this.gasBtn) {
-      this.gasBtn.classList.toggle('hidden', this.prefs.autoAccel);
+
+    this.updateJoystickVisual(kx, ky, true);
+    this.recomputeInput();
+  }
+
+  private updateJoystickVisual(kx: number, ky: number, active: boolean) {
+    if (this.joyBase) {
+      this.joyBase.classList.toggle('active', active);
     }
-    const grid = this.container.querySelector('.touch-action-grid');
-    grid?.classList.toggle('manual-gas', !this.prefs.autoAccel);
+    if (this.joyKnob) {
+      this.joyKnob.style.transform = `translate3d(${kx.toFixed(1)}px, ${ky.toFixed(1)}px, 0)`;
+      this.joyKnob.classList.toggle('active', active);
+    }
+    if (this.joyLeftInd) {
+      this.joyLeftInd.classList.toggle('lit', this.joySteer < -0.15);
+    }
+    if (this.joyRightInd) {
+      this.joyRightInd.classList.toggle('lit', this.joySteer > 0.15);
+    }
   }
 
   private bindEvents() {
-    // Unified left/right steering pad with seamless thumb sliding
-    if (this.steerZone) {
-      const resolveSide = (clientX: number): 'left' | 'right' => {
-        const rect = this.steerZone!.getBoundingClientRect();
-        return clientX < rect.left + rect.width * 0.5 ? 'left' : 'right';
-      };
-
-      this.steerZone.addEventListener('pointerdown', (e) => {
+    // Virtual analog gamepad thumbstick
+    if (this.joyZone && this.joyBase) {
+      this.joyZone.addEventListener('pointerdown', (e) => {
+        if (this.joyPointerId !== null) return;
         e.preventDefault();
         sound.unlock();
         try {
-          this.steerZone!.setPointerCapture(e.pointerId);
+          this.joyZone!.setPointerCapture(e.pointerId);
         } catch {
           // ignore
         }
-        const side = resolveSide(e.clientX);
-        this.steerPointers.set(e.pointerId, side);
+        this.joyPointerId = e.pointerId;
+        const rect = this.joyBase!.getBoundingClientRect();
+        this.joyCenterX = rect.left + rect.width * 0.5;
+        this.joyCenterY = rect.top + rect.height * 0.5;
         this.vibrate(8);
-        this.recomputeInput();
+        this.updateJoystickFromClient(e.clientX, e.clientY);
       });
 
-      this.steerZone.addEventListener('pointermove', (e) => {
-        if (!this.steerPointers.has(e.pointerId)) return;
+      this.joyZone.addEventListener('pointermove', (e) => {
+        if (e.pointerId !== this.joyPointerId) return;
         e.preventDefault();
-        const side = resolveSide(e.clientX);
-        if (this.steerPointers.get(e.pointerId) !== side) {
-          this.steerPointers.set(e.pointerId, side);
-          this.vibrate(6);
-          this.recomputeInput();
-        }
+        this.updateJoystickFromClient(e.clientX, e.clientY);
       });
 
-      const releaseSteer = (e: PointerEvent) => {
-        if (this.steerPointers.delete(e.pointerId)) {
-          this.recomputeInput();
-        }
+      const releaseJoy = (e: PointerEvent) => {
+        if (e.pointerId !== this.joyPointerId) return;
+        this.joyPointerId = null;
+        this.joySteer = 0;
+        this.updateJoystickVisual(0, 0, false);
+        this.recomputeInput();
       };
-      this.steerZone.addEventListener('pointerup', releaseSteer);
-      this.steerZone.addEventListener('pointercancel', releaseSteer);
-      this.steerZone.addEventListener('lostpointercapture', releaseSteer);
+      this.joyZone.addEventListener('pointerup', releaseJoy);
+      this.joyZone.addEventListener('pointercancel', releaseJoy);
+      this.joyZone.addEventListener('lostpointercapture', releaseJoy);
     }
 
     // Bind action buttons with independent multi-touch pointer capture
     const bindAction = (
       el: HTMLElement | null,
-      action: 'drift' | 'nitro' | 'skill' | 'brake' | 'gas' | 'reset',
+      action: 'drift' | 'nitro' | 'skill' | 'brake',
       hapticMs: number,
     ) => {
       if (!el) return;
@@ -394,59 +434,34 @@ export class TouchControls {
     bindAction(this.nitroBtn, 'nitro', 14);
     bindAction(this.skillBtn, 'skill', 16);
     bindAction(this.brakeBtn, 'brake', 8);
-    bindAction(this.gasBtn, 'gas', 8);
-    bindAction(this.resetBtn, 'reset', 12);
-
-    this.autoAccelPill?.addEventListener('click', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      sound.playUiClick();
-      this.setPrefs({ autoAccel: !this.prefs.autoAccel });
-    });
 
     // Prevent long-press context menus on touch controls
     this.container.addEventListener('contextmenu', (e) => e.preventDefault());
   }
 
   private recomputeInput() {
-    let left = false;
-    let right = false;
-    for (const side of this.steerPointers.values()) {
-      if (side === 'left') left = true;
-      else right = true;
-    }
-
     let drift = false;
     let nitro = false;
     let skill = false;
     let brake = false;
-    let gas = false;
-    let reset = false;
     for (const act of this.actionPointers.values()) {
       if (act === 'drift') drift = true;
       else if (act === 'nitro') nitro = true;
       else if (act === 'skill') skill = true;
       else if (act === 'brake') brake = true;
-      else if (act === 'gas') gas = true;
-      else if (act === 'reset') reset = true;
     }
 
-    this.touchInput.left = left;
-    this.touchInput.right = right;
+    this.touchInput.steer = this.joySteer;
+    this.touchInput.left = this.joySteer < -0.22;
+    this.touchInput.right = this.joySteer > 0.22;
     this.touchInput.drift = drift;
     this.touchInput.nitro = nitro;
     this.touchInput.skill = skill;
     this.touchInput.down = brake;
-    this.touchInput.up = gas;
-    this.touchInput.reset = reset;
 
-    this.leftPad?.classList.toggle('pressed', left);
-    this.rightPad?.classList.toggle('pressed', right);
     this.driftBtn?.classList.toggle('pressed', drift);
     this.nitroBtn?.classList.toggle('pressed', nitro);
     this.skillBtn?.classList.toggle('pressed', skill);
     this.brakeBtn?.classList.toggle('pressed', brake);
-    this.gasBtn?.classList.toggle('pressed', gas);
-    this.resetBtn?.classList.toggle('pressed', reset);
   }
 }

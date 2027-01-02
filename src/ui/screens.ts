@@ -195,8 +195,8 @@ export function renderTitleScreen(
             <div>武装：<span class="mono" style="color:#ffe64d;">Shift</span> 氮气 · <span class="mono" style="color:#ff2a78;">E</span> 技能 · <span class="mono" style="color:#ff5ca8;">拾取赛道菱形充能块</span> 激活前向武装</div>
           </div>
           <div class="controls-hint controls-hint-mobile">
-            <div>触控：<span class="mono" style="color:#f8fafc;">左下滑动转向</span> · 默认自动油门 · <span class="mono" style="color:#00f0ff;">右下漂移/起跳</span> 过弯与跳激光</div>
-            <div>武装：<span class="mono" style="color:#ffe64d;">氮气</span> / <span class="mono" style="color:#ff2a78;">主动技能</span> 独立按键 · 拾取菱形充能块激活火力（横竖屏皆可畅玩）</div>
+            <div>触控：<span class="mono" style="color:#f8fafc;">进入赛道自动强制横屏</span> · <span class="mono" style="color:#00f0ff;">左下摇杆转向</span>（全程自动油门）· <span class="mono" style="color:#00f0ff;">右下漂移/起跳</span></div>
+            <div>武装：<span class="mono" style="color:#ffe64d;">氮气</span> / <span class="mono" style="color:#ff2a78;">主动技能</span> / 刹车独立按键 · 拾取赛道菱形充能块激活前向火力</div>
           </div>
           <button class="btn btn-primary" id="btn-start-run">启动大奖赛 · OVERDRIVE</button>
         </div>
