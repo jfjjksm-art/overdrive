@@ -1829,18 +1829,55 @@ body.force-landscape .modal-backdrop {
   box-shadow: 0 0 14px rgba(56, 189, 248, 0.35);
 }
 
+.boss-taunt-anchor {
+  position: absolute;
+  top: 118px;
+  left: 18px;
+  max-width: min(300px, 28vw);
+  pointer-events: none;
+  z-index: 12;
+  opacity: 0;
+  transition: opacity 0.16s linear;
+}
+
 .boss-taunt-bar {
-  font-size: 0.78rem;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 10px 7px;
+  border-radius: 6px;
+  background: rgba(7, 10, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-left: 3px solid var(--pink);
+  backdrop-filter: blur(6px);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.38);
+  text-align: left;
+  animation: bossTauntIn 0.2s ease-out;
+}
+
+.boss-taunt-speaker {
+  font-size: 0.68rem;
+  font-weight: 900;
+  letter-spacing: 0.05em;
+  line-height: 1.1;
+}
+
+.boss-taunt-line {
+  font-size: 0.76rem;
   font-weight: 700;
   color: #f1f5f9;
-  padding: 4px 14px;
-  border-radius: 8px;
-  background: rgba(7, 10, 22, 0.88);
-  border: 1px solid rgba(255, 255, 255, 0.2);
-  backdrop-filter: blur(8px);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
-  max-width: min(500px, 64vw);
-  text-align: center;
+  line-height: 1.32;
+}
+
+@keyframes bossTauntIn {
+  from {
+    opacity: 0;
+    transform: translateX(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
 }
 
 /* ==========================================================================
@@ -2354,19 +2391,58 @@ body.is-mobile-layout .hud-bar-track {
   height: 5px;
 }
 
+body.is-mobile-layout #hud-layer.is-boss-race .hud-timer-box {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 3px 10px;
+}
+
+body.is-mobile-layout #hud-layer.is-boss-race .hud-stopwatch {
+  font-size: 0.86rem;
+}
+
+body.is-mobile-layout #hud-layer.is-boss-race .hud-progress-track {
+  display: none;
+}
+
 body.is-mobile-layout .boss-hud-bar {
-  width: min(330px, 44%);
-  padding: 5px 9px;
+  width: min(320px, 44%);
+  padding: 4px 8px 5px;
 }
 
 body.is-mobile-layout .boss-hud-head {
-  font-size: 0.68rem;
+  font-size: 0.66rem;
+  margin-bottom: 3px;
+}
+
+body.is-mobile-layout .boss-hp-track {
+  height: 7px;
+}
+
+body.is-mobile-layout .boss-slipstream-pill {
+  font-size: 0.62rem;
+  padding: 1px 8px;
+}
+
+body.is-mobile-layout .boss-taunt-anchor {
+  top: calc(max(8px, var(--safe-top)) + 102px);
+  left: max(10px, var(--safe-left));
+  max-width: min(226px, 30%);
 }
 
 body.is-mobile-layout .boss-taunt-bar {
-  max-width: min(420px, 56%);
-  font-size: 0.72rem;
-  padding: 4px 10px;
+  padding: 5px 8px;
+}
+
+body.is-mobile-layout .boss-taunt-speaker {
+  font-size: 0.62rem;
+}
+
+body.is-mobile-layout .boss-taunt-line {
+  font-size: 0.68rem;
+  line-height: 1.28;
 }
 
 /* Compact Hull Dock sizing on mobile */

@@ -1134,6 +1134,9 @@ export function updateRaceHud(
     .map((m) => `<span class="mutator-pill" style="color:${MUTATORS[m].color};border-color:${MUTATORS[m].color}55;">${MUTATORS[m].name}</span>`)
     .join('');
 
+  const hasBoss = Boolean(engine.bossCar && engine.bossCar.alive);
+  hudEl.classList.toggle('is-boss-race', hasBoss);
+
   const bossBar =
     engine.bossCar && engine.bossCar.alive
       ? (() => {
@@ -1157,12 +1160,8 @@ export function updateRaceHud(
                 ? `<span class="boss-state-pill p2">🔥 二阶段狂暴</span>`
                 : '';
           const slipHtml = engine.playerBossSlipstream
-            ? `<div class="boss-slipstream-pill">💨 咬住王牌尾流 · 极速 +14% & 持续充氮气</div>`
+            ? `<div class="boss-slipstream-pill">💨 咬住尾流 · 极速 +14% & 充氮气</div>`
             : '';
-          const tauntHtml =
-            engine.bossTauntTimer > 0 && engine.bossTauntText
-              ? `<div class="boss-taunt-bar"><span style="color:${b.color};font-weight:900;">${engine.bossTauntSpeaker}：</span>「${engine.bossTauntText}」</div>`
-              : '';
           return `
             <div class="boss-hud-stack">
               <div class="boss-hud-bar ${barCls}">
@@ -1180,7 +1179,6 @@ export function updateRaceHud(
                 </div>
               </div>
               ${slipHtml}
-              ${tauntHtml}
             </div>
           `;
         })()
@@ -1224,6 +1222,8 @@ export function updateRaceHud(
         <button class="btn btn-sm hud-icon-btn" id="hud-mute-btn" aria-label="静音切换">${muted ? '🔇' : '🔊'}</button>
         <button class="btn btn-sm hud-icon-btn" id="hud-pause-btn" aria-label="暂停游戏">⏸<span class="desktop-only"> 暂停 [ESC]</span></button>
       </div>
+
+      <div class="boss-taunt-anchor" id="hud-boss-taunt"></div>
 
       <div class="hud-banner" id="hud-banner"></div>
 
@@ -1311,6 +1311,27 @@ export function updateRaceHud(
   if (bossWrap && bossWrap.dataset.last !== bossBar) {
     bossWrap.dataset.last = bossBar;
     bossWrap.innerHTML = bossBar;
+  }
+  const bossTauntEl = q('#hud-boss-taunt');
+  if (bossTauntEl) {
+    if (engine.bossCar && engine.bossCar.alive && engine.bossTauntTimer > 0 && engine.bossTauntText) {
+      const bCol = engine.bossCar.color;
+      const tauntKey = `${engine.bossTauntSpeaker}:${engine.bossTauntText}`;
+      if (bossTauntEl.dataset.key !== tauntKey) {
+        bossTauntEl.dataset.key = tauntKey;
+        bossTauntEl.innerHTML = `
+          <div class="boss-taunt-bar" style="border-left-color:${bCol};">
+            <div class="boss-taunt-speaker" style="color:${bCol};">📡 ${engine.bossTauntSpeaker}</div>
+            <div class="boss-taunt-line">「${engine.bossTauntText}」</div>
+          </div>
+        `;
+      }
+      bossTauntEl.style.opacity = `${Math.min(1, engine.bossTauntTimer / 0.45).toFixed(2)}`;
+    } else if (bossTauntEl.dataset.key) {
+      bossTauntEl.dataset.key = '';
+      bossTauntEl.innerHTML = '';
+      bossTauntEl.style.opacity = '0';
+    }
   }
   const muteBtn = q('#hud-mute-btn');
   if (muteBtn) muteBtn.textContent = muted ? '🔇' : '🔊';
