@@ -34,6 +34,7 @@ import {
   renderTitleScreen,
   updateRaceHud,
 } from './ui/screens';
+import { TouchControls, loadMobilePrefs } from './ui/touchControls';
 
 type AppScreen = 'title' | 'map' | 'race' | 'debrief' | 'shop' | 'pit' | 'event' | 'end';
 
@@ -41,8 +42,10 @@ class OverdriveApp {
   private canvas: HTMLCanvasElement;
   private overlayCanvas: HTMLCanvasElement;
   private hudLayer: HTMLElement;
+  private touchLayer: HTMLElement;
   private uiLayer: HTMLElement;
   private renderer: RaceRenderer;
+  private touchControls: TouchControls;
 
   private meta: MetaSave;
   private selectedChassisId = 'phantom_blade';
@@ -76,8 +79,10 @@ class OverdriveApp {
     this.canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
     this.overlayCanvas = document.getElementById('overlay-canvas') as HTMLCanvasElement;
     this.hudLayer = document.getElementById('hud-layer') as HTMLElement;
+    this.touchLayer = document.getElementById('touch-layer') as HTMLElement;
     this.uiLayer = document.getElementById('ui-layer') as HTMLElement;
     this.renderer = new RaceRenderer(this.canvas, this.overlayCanvas);
+    this.touchControls = new TouchControls(this.touchLayer, loadMobilePrefs());
 
     this.meta = loadMetaSave();
     sound.setMuted(this.meta.muted);
@@ -87,8 +92,39 @@ class OverdriveApp {
     requestAnimationFrame((t) => this.loop(t));
   }
 
+  private handleViewportChange() {
+    this.touchControls.syncBodyClasses();
+    this.touchControls.updateVisibility();
+    this.renderer.resize();
+  }
+
   private bindGlobalEvents() {
-    window.addEventListener('resize', () => this.renderer.resize());
+    window.addEventListener('resize', () => this.handleViewportChange());
+    window.addEventListener('orientationchange', () => {
+      this.handleViewportChange();
+      window.setTimeout(() => this.handleViewportChange(), 180);
+    });
+    window.visualViewport?.addEventListener('resize', () => this.handleViewportChange());
+
+    // Detect touch interaction at runtime & unlock Web Audio on first user gesture (iOS Safari)
+    window.addEventListener(
+      'touchstart',
+      () => {
+        sound.unlock();
+        this.touchControls.notifyTouchSeen();
+      },
+      { passive: true },
+    );
+    window.addEventListener(
+      'pointerdown',
+      (e) => {
+        sound.unlock();
+        if (e.pointerType === 'touch') {
+          this.touchControls.notifyTouchSeen();
+        }
+      },
+      { passive: true },
+    );
 
     window.addEventListener('keydown', (e) => {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
@@ -127,6 +163,15 @@ class OverdriveApp {
     window.addEventListener('blur', () => {
       this.resetInput();
     });
+
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) {
+        this.resetInput();
+        if (this.screen === 'race' && this.engine && !this.engine.paused && !this.engine.finished) {
+          this.togglePause();
+        }
+      }
+    });
   }
 
   private resetInput() {
@@ -138,6 +183,7 @@ class OverdriveApp {
     this.input.nitro = false;
     this.input.skill = false;
     this.input.reset = false;
+    this.touchControls?.reset();
   }
 
   private toggleMute() {
@@ -162,6 +208,7 @@ class OverdriveApp {
     this.screen = 'title';
     this.engine = null;
     sound.stopRaceAudio();
+    this.touchControls.setRaceActive(false);
     this.hudLayer.classList.add('hidden');
     this.uiLayer.classList.remove('hidden');
 
@@ -197,6 +244,7 @@ class OverdriveApp {
     this.screen = 'map';
     this.engine = null;
     sound.stopRaceAudio();
+    this.touchControls.setRaceActive(false);
     this.hudLayer.classList.add('hidden');
     this.uiLayer.classList.remove('hidden');
 
@@ -255,6 +303,8 @@ class OverdriveApp {
     this.uiLayer.classList.add('hidden');
     delete this.hudLayer.dataset.raceInit;
     this.hudLayer.classList.remove('hidden');
+    this.touchControls.setRaceActive(true);
+    this.renderer.resize();
     sound.unlock();
   }
 
@@ -265,11 +315,16 @@ class OverdriveApp {
       this.pauseModal?.remove();
       this.pauseModal = null;
       this.uiLayer.classList.add('hidden');
+      this.touchControls.setRaceActive(true);
     } else {
       this.engine.paused = true;
       this.resetInput();
+      this.touchControls.setRaceActive(false);
       this.uiLayer.classList.remove('hidden');
       this.uiLayer.innerHTML = '';
+      const prefs = this.touchControls.getPrefs();
+      const canFs = typeof document.documentElement.requestFullscreen === 'function';
+      const isFs = Boolean(document.fullscreenElement);
       this.pauseModal = renderBuildModal(
         this.uiLayer,
         this.run,
@@ -278,14 +333,61 @@ class OverdriveApp {
           if (this.engine) this.engine.paused = false;
           this.pauseModal = null;
           this.uiLayer.classList.add('hidden');
+          this.touchControls.setRaceActive(true);
         },
         `
-          <div style="display:flex;justify-content:flex-end;gap:10px;">
+          <div class="pause-mobile-prefs">
+            <div class="panel-title" style="margin-bottom:8px;">操控设置 // CONTROLS</div>
+            <div class="pause-pref-row">
+              <button class="btn btn-sm ${prefs.autoAccel ? 'btn-amber' : ''}" id="btn-pref-auto">${prefs.autoAccel ? '⚡ 自动油门：开' : '自动油门：关'}</button>
+              <button class="btn btn-sm ${prefs.haptics ? 'btn-amber' : ''}" id="btn-pref-haptics">${prefs.haptics ? '📳 震动反馈：开' : '震动反馈：关'}</button>
+              <button class="btn btn-sm ${this.touchControls.isTouchMode() ? 'btn-amber' : ''}" id="btn-pref-touch">${this.touchControls.isTouchMode() ? '🎮 触控按键：开' : '触控按键：自动'}</button>
+              ${canFs ? `<button class="btn btn-sm" id="btn-pref-fs">${isFs ? '🗗 退出全屏' : '⛶ 全屏模式'}</button>` : ''}
+            </div>
+          </div>
+          <div class="pause-footer-actions">
             <button class="btn btn-danger btn-sm" id="btn-pause-quit">放弃本局返回车库</button>
             <button class="btn btn-primary btn-sm" id="btn-pause-resume">继续竞速</button>
           </div>
         `,
       );
+      this.pauseModal.querySelector('#btn-pref-auto')?.addEventListener('click', (e) => {
+        sound.playUiClick();
+        const next = !this.touchControls.getPrefs().autoAccel;
+        this.touchControls.setPrefs({ autoAccel: next });
+        const btn = e.currentTarget as HTMLButtonElement;
+        btn.textContent = next ? '⚡ 自动油门：开' : '自动油门：关';
+        btn.classList.toggle('btn-amber', next);
+      });
+      this.pauseModal.querySelector('#btn-pref-haptics')?.addEventListener('click', (e) => {
+        sound.playUiClick();
+        const next = !this.touchControls.getPrefs().haptics;
+        this.touchControls.setPrefs({ haptics: next });
+        const btn = e.currentTarget as HTMLButtonElement;
+        btn.textContent = next ? '📳 震动反馈：开' : '震动反馈：关';
+        btn.classList.toggle('btn-amber', next);
+      });
+      this.pauseModal.querySelector('#btn-pref-touch')?.addEventListener('click', (e) => {
+        sound.playUiClick();
+        const next = !this.touchControls.getPrefs().forceTouchUi;
+        this.touchControls.setPrefs({ forceTouchUi: next });
+        const btn = e.currentTarget as HTMLButtonElement;
+        btn.textContent = this.touchControls.isTouchMode() ? '🎮 触控按键：开' : '触控按键：自动';
+        btn.classList.toggle('btn-amber', this.touchControls.isTouchMode());
+      });
+      this.pauseModal.querySelector('#btn-pref-fs')?.addEventListener('click', (e) => {
+        sound.playUiClick();
+        const btn = e.currentTarget as HTMLButtonElement;
+        if (document.fullscreenElement) {
+          document.exitFullscreen().then(() => {
+            btn.textContent = '⛶ 全屏模式';
+          }).catch(() => {});
+        } else {
+          document.documentElement.requestFullscreen().then(() => {
+            btn.textContent = '🗗 退出全屏';
+          }).catch(() => {});
+        }
+      });
       this.pauseModal.querySelector('#btn-pause-resume')?.addEventListener('click', () => {
         this.togglePause();
       });
@@ -317,6 +419,7 @@ class OverdriveApp {
     this.completeActiveNode();
     this.screen = 'debrief';
     this.debriefPartHandled = false;
+    this.touchControls.setRaceActive(false);
     this.hudLayer.classList.add('hidden');
     this.uiLayer.classList.remove('hidden');
     this.renderDebriefView();
@@ -495,6 +598,7 @@ class OverdriveApp {
     }
     this.screen = 'end';
     sound.stopRaceAudio();
+    this.touchControls.setRaceActive(false);
     this.hudLayer.classList.add('hidden');
     this.uiLayer.classList.remove('hidden');
 
@@ -543,7 +647,8 @@ class OverdriveApp {
     this.lastFrameTime = now;
 
     if (this.screen === 'race' && this.engine) {
-      this.engine.update(dt, this.input);
+      const effectiveInput = this.touchControls.getEffectiveInput(this.input);
+      this.engine.update(dt, effectiveInput);
       this.renderer.renderRace(this.engine, dt);
       updateRaceHud(
         this.hudLayer,
@@ -552,6 +657,7 @@ class OverdriveApp {
         () => this.toggleMute(),
         () => this.togglePause(),
       );
+      this.touchControls.syncRaceState(this.engine);
       if (this.engine.finished && this.engine.finishDelay <= 0) {
         this.showDebrief();
       }

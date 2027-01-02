@@ -2,7 +2,11 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#060911" />
   <title>OVERDRIVE — 3D 赛博肉鸽武装漂移竞速</title>
   <meta name="description" content="OVERDRIVE 是一款 3D 追尾视角赛博霓虹 Roguelike 武装漂移竞速游戏：马里奥赛车式起跳漂移、3D 起伏赛道与飞跃跳台、双层超频构筑与 1v1 王牌死斗。" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%23060911'/%3E%3Cpath d='M12 44 L28 16 L52 20 L36 48 Z' fill='none' stroke='%2300f0ff' stroke-width='5'/%3E%3Ccircle cx='32' cy='32' r='6' fill='%23ff2a78'/%3E%3C/svg%3E" />
@@ -12,6 +16,7 @@
     <canvas id="game-canvas" aria-label="OVERDRIVE 3D 赛道画布"></canvas>
     <canvas id="overlay-canvas" aria-hidden="true"></canvas>
     <div id="hud-layer" class="hidden"></div>
+    <div id="touch-layer" class="hidden"></div>
     <div id="ui-layer"></div>
   </div>
   <script type="module" src="/src/main.ts"></script>

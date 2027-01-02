@@ -99,7 +99,7 @@ export function renderTopBarHtml(run: RunState, muted: boolean, showBuildBtn = t
             : ''
         }
       </div>
-      <div style="display:flex;gap:8px;align-items:center;">
+      <div class="run-topbar-actions">
         ${showBuildBtn ? `<button class="btn btn-sm" data-action="open-build">车库构筑</button>` : ''}
         <button class="btn btn-sm" data-action="toggle-mute">${muted ? '🔇 已静音' : '🔊 音效开'}</button>
         <button class="btn btn-sm btn-danger" data-action="abandon-run">放弃本局</button>
@@ -152,7 +152,7 @@ export function renderTitleScreen(
         </div>
         <div class="trait-block">
           <div><strong>被动 · ${ch.passiveTitle}</strong>：${ch.passiveDesc}</div>
-          <div style="margin-top:6px;"><strong>主动 [E] · ${ch.skillName}</strong>：${ch.skillDesc}</div>
+          <div style="margin-top:6px;"><strong>主动技能 · ${ch.skillName}</strong>：${ch.skillDesc}</div>
         </div>
         ${
           !unlocked
@@ -170,7 +170,7 @@ export function renderTitleScreen(
           <h1 class="brand-title">OVERDRIVE</h1>
           <div class="brand-sub">3D 追尾赛博肉鸽武装漂移竞速 · 马车式起跳漂移 · 飞跃特技 · 1v1 王牌死斗</div>
         </div>
-        <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+        <div class="title-header-meta">
           <span class="tag-badge mono" style="background:rgba(255,255,255,0.06);color:#cbd5e1;">胜场 ${meta.totalWins} / 总局数 ${meta.totalRuns}</span>
           <span class="tag-badge mono" style="background:rgba(255,59,127,0.14);color:#ff6b9d;">累计 KO ${meta.totalKOs}</span>
           ${meta.bestTimeSec !== null ? `<span class="tag-badge mono" style="background:rgba(0,240,255,0.12);color:#00f0ff;">最快通关 ${formatTime(meta.bestTimeSec)}</span>` : ''}
@@ -189,10 +189,14 @@ export function renderTitleScreen(
           <div class="panel-title" style="margin-bottom:6px;">热力难度等级 // HEAT LEVEL（每级提升敌车火力与环境危险）</div>
           <div class="heat-selector">${heatCards}</div>
         </div>
-        <div style="display:flex;align-items:center;gap:16px;flex-wrap:wrap;">
-          <div style="font-size:0.8rem;color:#94a3b8;line-height:1.5;">
+        <div class="launch-actions">
+          <div class="controls-hint controls-hint-desktop">
             <div>操控：<span class="mono" style="color:#f8fafc;">WASD / 方向键</span> 驾驶 · <span class="mono" style="color:#00f0ff;">Space</span> 起跳锁向漂移 / 空中特技</div>
             <div>武装：<span class="mono" style="color:#ffe64d;">Shift</span> 氮气 · <span class="mono" style="color:#ff2a78;">E</span> 技能 · <span class="mono" style="color:#ff5ca8;">拾取赛道菱形充能块</span> 激活前向武装</div>
+          </div>
+          <div class="controls-hint controls-hint-mobile">
+            <div>触控：<span class="mono" style="color:#f8fafc;">左下滑动转向</span> · 默认自动油门 · <span class="mono" style="color:#00f0ff;">右下漂移/起跳</span> 过弯与跳激光</div>
+            <div>武装：<span class="mono" style="color:#ffe64d;">氮气</span> / <span class="mono" style="color:#ff2a78;">主动技能</span> 独立按键 · 拾取菱形充能块激活火力（横竖屏皆可畅玩）</div>
           </div>
           <button class="btn btn-primary" id="btn-start-run">启动大奖赛 · OVERDRIVE</button>
         </div>
@@ -363,7 +367,9 @@ export function renderMapScreen(
 
       ${mapHpBanner}
 
-      <div class="map-shell">
+      <div class="map-scroll-hint">← 左右滑动路线图查看全部关卡，点击高亮节点出发 →</div>
+
+      <div class="map-shell" id="map-shell">
         <div class="map-board">
           <svg class="map-svg" viewBox="0 0 ${boardW} ${boardH}">${linesSvg}</svg>
           ${nodesHtml}
@@ -386,6 +392,16 @@ export function renderMapScreen(
   `;
 
   bindTopBarActions(container, callbacks);
+
+  // Auto-scroll horizontal tour map to center the next selectable node on narrow mobile screens
+  const mapShell = container.querySelector<HTMLElement>('#map-shell');
+  const firstSelectable = container.querySelector<HTMLElement>('.map-node.selectable');
+  if (mapShell && firstSelectable) {
+    requestAnimationFrame(() => {
+      const targetLeft = firstSelectable.offsetLeft - mapShell.clientWidth * 0.5;
+      mapShell.scrollLeft = Math.max(0, targetLeft);
+    });
+  }
 
   container.querySelectorAll<HTMLElement>('.map-node.selectable').forEach((el) => {
     el.addEventListener('click', () => {
@@ -472,12 +488,12 @@ export function renderShopScreen(
   container.innerHTML = `
     <div class="screen">
       ${renderTopBarHtml(run, muted)}
-      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+      <div class="shop-header">
         <div>
           <h2 style="font-size:1.45rem;font-weight:900;">黑市改装商 // BLACK MARKET GARAGE</h2>
           <p style="font-size:0.84rem;color:#94a3b8;margin-top:3px;">换装部件会自动折价回收旧件；超频芯片无上限叠加，构筑你的毁灭流派！</p>
         </div>
-        <div style="display:flex;gap:10px;">
+        <div class="shop-actions">
           <button class="btn btn-amber" id="btn-reroll" ${run.credits < stock.rerollCost ? 'disabled' : ''}>刷新货架 ($${stock.rerollCost})</button>
           <button class="btn btn-primary" id="btn-leave-shop">离开黑市 → 返回路线图</button>
         </div>
@@ -559,10 +575,10 @@ export function renderPitScreen(
       ${renderTopBarHtml(run, muted)}
       <div>
         <h2 style="font-size:1.45rem;font-weight:900;">地下维修站 // UNDERGROUND PIT STOP</h2>
-        <p style="font-size:0.86rem;color:#94a3b8;margin-top:4px;">维修站时间有限：选择 **全车纳米维修**，或者挑选 **1 件已装部件免费超频升级**！</p>
+        <p style="font-size:0.86rem;color:#94a3b8;margin-top:4px;">维修站时间有限：选择 <strong>全车纳米维修</strong>，或者挑选 <strong>1 件已装部件免费超频升级</strong>！</p>
       </div>
 
-      <div class="panel-box" style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:14px;border-color:rgba(57,255,158,0.45);">
+      <div class="panel-box pit-repair-box" style="border-color:rgba(57,255,158,0.45);">
         <div>
           <div style="font-size:1.1rem;font-weight:800;color:#39ff9e;">方案一：纳米车体紧急维修</div>
           <div style="font-size:0.84rem;color:#cbd5e1;margin-top:4px;">立刻恢复 <strong>+${healAmt} 点</strong> 车体耐久（当前 ${Math.round(run.hp)} / ${run.maxHp}），同时清理车体暗伤。</div>
@@ -1026,9 +1042,9 @@ export function renderBuildModal(
   overlay.className = 'modal-backdrop';
   overlay.innerHTML = `
     <div class="modal-card">
-      <div style="display:flex;justify-content:space-between;align-items:center;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
         <h2 style="font-size:1.35rem;font-weight:900;">${title}</h2>
-        <button class="btn btn-sm" id="btn-close-modal">关闭 (ESC)</button>
+        <button class="btn btn-sm" id="btn-close-modal">关闭<span class="desktop-only"> (ESC)</span></button>
       </div>
       <div class="result-grid">
         <div class="result-tile"><div class="result-tile-label">极速</div><div class="result-tile-val" style="color:#00f0ff;">${stats.topSpeed}</div></div>
@@ -1075,7 +1091,7 @@ export function renderCodexModal(container: HTMLElement, meta: MetaSave) {
   overlay.className = 'modal-backdrop';
   overlay.innerHTML = `
     <div class="modal-card">
-      <div style="display:flex;justify-content:space-between;align-items:center;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;">
         <h2 style="font-size:1.35rem;font-weight:900;">超频芯片图鉴 (${meta.discoveredChips.length}/${CHIPS.length})</h2>
         <button class="btn btn-sm" id="btn-close-codex">关闭</button>
       </div>
@@ -1198,15 +1214,15 @@ export function updateRaceHud(
         <div class="hud-timer-box">
           <div class="hud-stopwatch" id="hud-time">0:00.000</div>
           <div class="hud-progress-track"><div class="hud-progress-fill" id="hud-prog-fill" style="width:0%;"></div></div>
-          <div class="hud-progress-meta">LAP <span id="hud-lap">1/2</span> · ${engine.node.title}</div>
+          <div class="hud-progress-meta">LAP <span id="hud-lap">1/2</span><span class="hud-node-title"> · ${engine.node.title}</span></div>
         </div>
         <div class="hud-mutators" id="hud-mutators"></div>
         <div id="hud-boss-wrap"></div>
       </div>
 
       <div class="hud-top-right">
-        <button class="btn btn-sm" id="hud-mute-btn">${muted ? '🔇' : '🔊'}</button>
-        <button class="btn btn-sm" id="hud-pause-btn">暂停 [ESC]</button>
+        <button class="btn btn-sm hud-icon-btn" id="hud-mute-btn" aria-label="静音切换">${muted ? '🔇' : '🔊'}</button>
+        <button class="btn btn-sm hud-icon-btn" id="hud-pause-btn" aria-label="暂停游戏">⏸<span class="desktop-only"> 暂停 [ESC]</span></button>
       </div>
 
       <div class="hud-banner" id="hud-banner"></div>
@@ -1214,7 +1230,7 @@ export function updateRaceHud(
       <div class="hud-bottom-left">
         <div class="hud-bar-row">
           <div class="hud-weapon-meta standby" id="hud-wpn-meta">
-            <span id="hud-wpn-label">⬦ 武装待机 — 拾取菱形充能块</span>
+            <span id="hud-wpn-label">⬦ 武装待机 — 拾取充能块</span>
             <span class="mono" id="hud-wpn-txt">STANDBY</span>
           </div>
           <div class="hud-bar-track"><div class="hud-bar-fill hud-weapon-fill" id="hud-wpn-fill" style="width:0%;"></div></div>

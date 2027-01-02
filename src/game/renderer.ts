@@ -168,10 +168,15 @@ export class RaceRenderer {
     this.hemiLight = new THREE.HemisphereLight(0x99dcff, 0x4b3b4e, 1.05);
     this.raceScene.add(this.hemiLight);
 
+    const isMobileGpu =
+      (window.matchMedia?.('(pointer: coarse)').matches ?? false) ||
+      Math.min(window.innerWidth, window.innerHeight) <= 560;
+
     this.sunLight = new THREE.DirectionalLight(0xfff5e0, 2.3);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.width = 1024;
-    this.sunLight.shadow.mapSize.height = 1024;
+    const shadowRes = isMobileGpu ? 512 : 1024;
+    this.sunLight.shadow.mapSize.width = shadowRes;
+    this.sunLight.shadow.mapSize.height = shadowRes;
     this.sunLight.shadow.camera.near = 40;
     this.sunLight.shadow.camera.far = 1600;
     const sc = 420;
@@ -192,7 +197,7 @@ export class RaceRenderer {
     this.composer.addPass(new RenderPass(this.raceScene, this.camera));
     this.bloomPass = new UnrealBloomPass(
       new THREE.Vector2(window.innerWidth, Math.max(1, window.innerHeight)),
-      0.45, // strength
+      isMobileGpu ? 0.36 : 0.45, // strength
       0.38, // radius
       0.86, // threshold (keeps crisp daylight sky sharp while HDR energy glows!)
     );
@@ -225,9 +230,13 @@ export class RaceRenderer {
   }
 
   public resize() {
-    this.dpr = Math.min(1.75, window.devicePixelRatio || 1);
     const w = window.innerWidth;
     const h = Math.max(1, window.innerHeight);
+    const isMobile =
+      document.body.classList.contains('is-mobile-layout') ||
+      (window.matchMedia?.('(pointer: coarse)').matches ?? false) ||
+      Math.min(w, h) <= 560;
+    this.dpr = Math.min(isMobile ? 1.35 : 1.75, window.devicePixelRatio || 1);
 
     this.renderer.setPixelRatio(this.dpr);
     this.renderer.setSize(w, h, false);
@@ -2536,11 +2545,13 @@ export class RaceRenderer {
 
     const fx = Math.cos(viewYaw);
     const fy = Math.sin(viewYaw);
+    const aspect = this.camera.aspect || 1.77;
+    const portraitFactor = Math.max(0, Math.min(1, (1.15 - aspect) / 0.65));
     const boostPull = p.isNitro ? 14 : p.driftBoostTimer > 0 ? 9 : 0;
-    const dist = 94 + speedRatio * 12 + boostPull;
+    const dist = 94 + speedRatio * 12 + boostPull + portraitFactor * 22;
     // Dynamic crest elevation tracking: lifts slightly on downhill crests for dramatic arcade sightlines!
     const crestLift = Math.max(-8, Math.min(20, -p.roadSlope * 65));
-    const height = 40 + speedRatio * 4 + (p.airborne ? 6 : 0) + crestLift;
+    const height = 40 + speedRatio * 4 + (p.airborne ? 6 : 0) + crestLift + portraitFactor * 10;
 
     const shakeX = (Math.random() - 0.5) * engine.shakeAmount * 0.4;
     const shakeY = (Math.random() - 0.5) * engine.shakeAmount * 0.4;
@@ -2554,7 +2565,7 @@ export class RaceRenderer {
     this.camPos.y += (desiredPosY - this.camPos.y) * posSmooth;
     this.camPos.z += (desiredPosZ - this.camPos.z) * posSmooth;
 
-    const lookFwd = 105;
+    const lookFwd = 105 + portraitFactor * 16;
     const desiredLookX = p.x + Math.cos(p.angle) * lookFwd;
     const desiredLookY = p.z + 15 + p.roadSlope * 62;
     const desiredLookZ = p.y + Math.sin(p.angle) * lookFwd;
@@ -2572,8 +2583,9 @@ export class RaceRenderer {
     this.camRoll += (targetRoll - this.camRoll) * Math.min(1, dt * 6);
     this.camera.rotateZ(this.camRoll);
 
+    const baseFov = 63 + portraitFactor * 20;
     const targetFov =
-      63 +
+      baseFov +
       speedRatio * 7 +
       (p.isNitro ? 10 : 0) +
       (p.driftBoostTimer > 0 ? 7 : 0);
@@ -2609,6 +2621,9 @@ export class RaceRenderer {
     ctx.clearRect(0, 0, w, h);
 
     const p = engine.player;
+
+    const isMobileUi = document.body.classList.contains('is-mobile-layout');
+    const isPortrait = h > w;
 
     if (p.isNitro || p.driftBoostTimer > 0) {
       this.drawSpeedLines(ctx, w, h, p.isNitro ? '#00f0ff' : '#ffe64d', engine.raceTime);
@@ -2661,7 +2676,7 @@ export class RaceRenderer {
         ctx.restore();
       }
 
-      // Upcoming low laser tripwire jump prompt ("⬆️ [Space] 跳过激光")
+      // Upcoming low laser tripwire jump prompt
       for (const gate of engine.track.laserGates) {
         const cycle = ((engine.raceTime + gate.phase) % gate.period) / gate.period;
         const active = cycle < gate.activeRatio;
@@ -2681,7 +2696,13 @@ export class RaceRenderer {
 
         const alpha = Math.min(1, (440 - dist) / 140);
         const bob = Math.sin(engine.raceTime * 12) * 3.5;
-        const label = active ? '⬆️ [Space] 跳过激光' : '⚡ 激光即将激活 · [Space] 跳';
+        const label = isMobileUi
+          ? active
+            ? '⬆️ 点【漂移】跳过激光'
+            : '⚡ 激光将激活 · 点【漂移】跳'
+          : active
+            ? '⬆️ [Space] 跳过激光'
+            : '⚡ 激光即将激活 · [Space] 跳';
         ctx.save();
         ctx.globalAlpha = alpha;
         ctx.translate(scr.x, scr.y + bob);
@@ -2732,14 +2753,17 @@ export class RaceRenderer {
         const vLen = Math.hypot(vx, vy) || 1;
         vx /= vLen;
         vy /= vLen;
-        const halfW = w * 0.5 - 92;
-        const halfH = h * 0.5 - 108;
+        const padX = isMobileUi ? 68 : 92;
+        const topPad = isMobileUi ? 96 : 108;
+        const botPad = isMobileUi ? (isPortrait ? 248 : 148) : 118;
+        const halfW = Math.max(40, w * 0.5 - padX);
+        const halfH = Math.max(40, h * 0.5 - Math.max(topPad, botPad));
         const scaleEdge = Math.min(
           halfW / Math.max(0.001, Math.abs(vx)),
           halfH / Math.max(0.001, Math.abs(vy)),
         );
-        const ex = Math.max(92, Math.min(w - 92, w * 0.5 + vx * scaleEdge));
-        const ey = Math.max(108, Math.min(h - 118, h * 0.5 + vy * scaleEdge));
+        const ex = Math.max(padX, Math.min(w - padX, w * 0.5 + vx * scaleEdge));
+        const ey = Math.max(topPad, Math.min(h - botPad, h * 0.5 + vy * scaleEdge));
         const ang = Math.atan2(vy, vx);
         const gapM = engine.bossGapMeters;
         const gapText =
@@ -2891,7 +2915,8 @@ export class RaceRenderer {
       if (!scr.visible) continue;
       ctx.save();
       ctx.globalAlpha = Math.min(1, (ft.life / ft.maxLife) * 1.4);
-      ctx.font = `italic 900 ${Math.round(18 * ft.scale)}px "Segoe UI", system-ui, sans-serif`;
+      const scaleMul = isMobileUi ? 0.84 : 1;
+      ctx.font = `italic 900 ${Math.round(18 * ft.scale * scaleMul)}px "Segoe UI", system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.fillStyle = '#05070e';
       ctx.fillText(ft.text, scr.x + 2, scr.y + 2);
@@ -2900,13 +2925,13 @@ export class RaceRenderer {
       ctx.restore();
     }
 
-    this.drawRearThreatRadar(ctx, engine, w, h);
+    this.drawRearThreatRadar(ctx, engine, w, h, isMobileUi, isPortrait);
 
     // Mario Kart Drift Charge Bar (stacked cleanly above bottom-center Hull Dock & Rear Radar)
     if (p.alive && p.isDrifting) {
-      const barW = 148;
+      const barW = isMobileUi ? 132 : 148;
       const bx = w * 0.5 - barW * 0.5;
-      const by = h - 122;
+      const by = isMobileUi ? (isPortrait ? h - 268 : h - 108) : h - 122;
       const prog = Math.min(1, p.driftCharge / 2.5);
       const col =
         p.driftTier === 3
@@ -2926,7 +2951,7 @@ export class RaceRenderer {
       ctx.stroke();
       ctx.fillStyle = col;
       ctx.fillRect(bx, by, barW * prog, 10);
-      ctx.font = 'italic 900 12px ui-monospace, monospace';
+      ctx.font = 'italic 900 11px ui-monospace, monospace';
       ctx.textAlign = 'center';
       ctx.fillStyle = '#05070e';
       const tierTxt =
@@ -2945,16 +2970,20 @@ export class RaceRenderer {
 
     if (p.alive && p.wrongWay) {
       ctx.save();
-      ctx.font = 'italic 900 28px "Segoe UI", system-ui, sans-serif';
+      const wwText = isMobileUi
+        ? '⚠️ 逆行 // 点左侧【回正】复位'
+        : '⚠️ 逆行 // WRONG WAY（按 R 一键回正）';
+      const wwSize = isMobileUi ? Math.max(16, Math.min(22, Math.floor(w * 0.05))) : 28;
+      ctx.font = `italic 900 ${wwSize}px "Segoe UI", system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.fillStyle = '#05070e';
-      ctx.fillText('⚠️ 逆行 // WRONG WAY（按 R 一键回正）', w * 0.5 + 2, h * 0.24 + 2);
+      ctx.fillText(wwText, w * 0.5 + 2, h * 0.24 + 2);
       ctx.fillStyle = '#ff2a5f';
-      ctx.fillText('⚠️ 逆行 // WRONG WAY（按 R 一键回正）', w * 0.5, h * 0.24);
+      ctx.fillText(wwText, w * 0.5, h * 0.24);
       ctx.restore();
     }
 
-    this.drawMinimap(ctx, engine, w, h);
+    this.drawMinimap(ctx, engine, w, h, isMobileUi, isPortrait);
   }
 
   private drawDamageFeedbackOverlay(
@@ -3079,7 +3108,14 @@ export class RaceRenderer {
     }
   }
 
-  private drawRearThreatRadar(ctx: CanvasRenderingContext2D, engine: RaceEngine, w: number, h: number) {
+  private drawRearThreatRadar(
+    ctx: CanvasRenderingContext2D,
+    engine: RaceEngine,
+    w: number,
+    h: number,
+    isMobileUi = false,
+    isPortrait = false,
+  ) {
     const p = engine.player;
     if (!p.alive) return;
     const fx = Math.cos(p.angle);
@@ -3097,8 +3133,9 @@ export class RaceRenderer {
       if (fwdDot > -0.15) continue;
 
       const sideDot = (dx * rx + dy * ry) / dist;
-      const ix = w * 0.5 + sideDot * Math.min(260, w * 0.28);
-      const iy = h - 88;
+      const spread = isMobileUi ? (isPortrait ? Math.min(132, w * 0.34) : Math.min(180, w * 0.24)) : Math.min(260, w * 0.28);
+      const ix = w * 0.5 + sideDot * spread;
+      const iy = isMobileUi ? (isPortrait ? h - 242 : h - 84) : h - 88;
       const urgency = 1 - dist / 340;
 
       ctx.save();
@@ -3179,16 +3216,35 @@ export class RaceRenderer {
     ctx.restore();
   }
 
-  private drawMinimap(ctx: CanvasRenderingContext2D, engine: RaceEngine, w: number, h: number) {
-    const mapSize = Math.min(148, Math.max(114, w * 0.125));
-    const pad = 18;
-    const ox = w - mapSize - pad;
-    const oy = h - mapSize - 74; // sits cleanly above the bold italic arcade speedometer!
+  private drawMinimap(
+    ctx: CanvasRenderingContext2D,
+    engine: RaceEngine,
+    w: number,
+    h: number,
+    isMobileUi = false,
+    isPortrait = false,
+  ) {
+    let mapSize = Math.min(148, Math.max(114, w * 0.125));
+    let ox = w - mapSize - 18;
+    let oy = h - mapSize - 74; // sits cleanly above the bold italic arcade speedometer on desktop
+
+    if (isMobileUi) {
+      mapSize = isPortrait ? Math.min(82, Math.max(68, w * 0.2)) : Math.min(88, Math.max(72, h * 0.22));
+      const topRightEl = document.querySelector('#hud-layer .hud-top-right') as HTMLElement | null;
+      if (topRightEl) {
+        const rect = topRightEl.getBoundingClientRect();
+        ox = Math.max(8, Math.min(w - mapSize - 8, rect.right - mapSize));
+        oy = Math.max(48, rect.bottom + 6);
+      } else {
+        ox = w - mapSize - 10;
+        oy = 54;
+      }
+    }
 
     const b = engine.track.bounds;
     const spanX = Math.max(1, b.maxX - b.minX);
     const spanY = Math.max(1, b.maxY - b.minY);
-    const scale = (mapSize - 22) / Math.max(spanX, spanY);
+    const scale = (mapSize - (isMobileUi ? 14 : 22)) / Math.max(spanX, spanY);
     const cx = ox + mapSize * 0.5;
     const cy = oy + mapSize * 0.5;
     const midX = (b.minX + b.maxX) * 0.5;
